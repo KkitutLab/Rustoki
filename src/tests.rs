@@ -295,38 +295,47 @@ fn test_message_pair_target_for() {
 fn test_fix_x_links_basic() {
     assert_eq!(
         fix_x_links("봐봐 https://x.com/user/status/123"),
-        Some("봐봐 https://fxtwitter.com/user/status/123".to_string())
+        Some("봐봐 https://fixupx.com/user/status/123".to_string())
     );
 }
 
 #[test]
 fn test_fix_x_links_variants() {
     assert_eq!(
-        fix_x_links("http://x.com/a https://www.x.com/b http://www.x.com/c"),
-        Some("http://fxtwitter.com/a https://fxtwitter.com/b http://fxtwitter.com/c".to_string())
+        fix_x_links("http://x.com/a/status/1 https://www.x.com/b/status/2 http://www.x.com/c/status/3"),
+        Some("http://fixupx.com/a/status/1 https://fixupx.com/b/status/2 http://fixupx.com/c/status/3".to_string())
     );
 }
 
 #[test]
 fn test_fix_x_links_none() {
     assert_eq!(fix_x_links("그냥 텍스트"), None);
-    assert_eq!(fix_x_links("https://fxtwitter.com/a"), None);
-    assert_eq!(fix_x_links("https://x.com.evil.com/a"), None);
-    assert_eq!(fix_x_links("https://notx.com/a"), None);
+    assert_eq!(fix_x_links("https://fixupx.com/a/status/1"), None);
+    assert_eq!(fix_x_links("https://x.com.evil.com/a/status/1"), None);
+    assert_eq!(fix_x_links("https://notx.com/a/status/1"), None);
     assert_eq!(fix_x_links("https://x.com"), None);
     assert_eq!(fix_x_links("https://x.com/"), None);
     assert_eq!(fix_x_links("봐봐 https://x.com 봐봐"), None);
 }
 
 #[test]
+fn test_fix_x_links_only_posts() {
+    assert_eq!(fix_x_links("https://x.com/user"), None);
+    assert_eq!(fix_x_links("https://x.com/user/"), None);
+    assert_eq!(fix_x_links("https://x.com/user/media"), None);
+    assert_eq!(fix_x_links("https://x.com/user/status/"), None);
+    assert_eq!(fix_x_links("https://x.com/user/status/abc"), None);
+}
+
+#[test]
 fn test_fix_x_links_suppressed() {
-    assert_eq!(fix_x_links("<https://x.com/a>"), None);
+    assert_eq!(fix_x_links("<https://x.com/user/status/123>"), None);
 }
 
 #[test]
 fn test_fix_x_links_query() {
     assert_eq!(
-        fix_x_links("https://x.com/a?s=20"),
-        Some("https://fxtwitter.com/a?s=20".to_string())
+        fix_x_links("https://x.com/a/status/123?s=20"),
+        Some("https://fixupx.com/a/status/123?s=20".to_string())
     );
 }

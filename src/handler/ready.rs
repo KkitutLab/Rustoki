@@ -209,8 +209,11 @@ pub async fn handle_ready(
                     )
                     .integration_types(vec![InstallationContext::Guild, InstallationContext::User]),
                 CreateCommand::new("xfix")
-                    .description("Auto-fix x.com links as fxtwitter in this server")
-                    .description_localized("ko", "이 서버에서 x.com 링크를 fxtwitter로 자동 변환")
+                    .description("Auto-fix x.com post links as fixupx in this server")
+                    .description_localized(
+                        "ko",
+                        "이 서버에서 x.com 게시물 링크를 fixupx로 자동 변환",
+                    )
                     .integration_types(vec![InstallationContext::Guild]),
                 CreateCommand::new("xfix_del")
                     .description("Disable x.com auto-fix in this server")
