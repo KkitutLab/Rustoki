@@ -8,14 +8,14 @@ use serenity::prelude::Context;
 
 use super::respond_ephemeral_embed;
 use crate::utils::image::update_avatar_size;
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 
 async fn fetch_discord_json(
     ctx: &Context,
     route: Route<'_>,
-    lng: bool,
-    not_found_msg: (&str, &str),
-    length_msg: (&str, &str),
+    lng: Lang,
+    not_found_key: &str,
+    length_key: &str,
 ) -> String {
     let request = Request::new(route, LightMethod::Get);
 
@@ -31,29 +31,20 @@ async fn fetch_discord_json(
                     );
 
                     if txt.len() > 4096 {
-                        txt = format!(
-                            "{}: ({})",
-                            lng_trs(lng, length_msg.0, length_msg.1),
-                            txt.len()
-                        );
+                        txt = format!("{}: ({})", tr(lng, length_key), txt.len());
                     }
 
                     txt
                 }
-                Err(_) => lng_trs(lng, "Failed to parse JSON", "JSON 파싱에 실패했어").to_string(),
+                Err(_) => tr(lng, "SPY_JSON_PARSE_FAILED").to_string(),
             },
-            Err(_) => lng_trs(
-                lng,
-                "Failed to read response body",
-                "응답 본문 읽기에 실패했어",
-            )
-            .to_string(),
+            Err(_) => tr(lng, "SPY_BODY_READ_FAILED").to_string(),
         },
-        Err(_) => lng_trs(lng, not_found_msg.0, not_found_msg.1).to_string(),
+        Err(_) => tr(lng, not_found_key).to_string(),
     }
 }
 
-pub async fn handle_spy_data(ctx: &Context, command: &CommandInteraction, lng: bool) {
+pub async fn handle_spy_data(ctx: &Context, command: &CommandInteraction, lng: Lang) {
     let respstr = if let Some(message_id) = command.data.target_id {
         let route = Route::ChannelMessage {
             channel_id: command.channel_id.get().into(),
@@ -63,23 +54,18 @@ pub async fn handle_spy_data(ctx: &Context, command: &CommandInteraction, lng: b
             ctx,
             route,
             lng,
-            ("Message not found", "메시지를 찾을 수 없었어"),
-            ("Message is too long", "메시지가 너무 길어"),
+            "SPY_MESSAGE_NOT_FOUND",
+            "SPY_MESSAGE_TOO_LONG",
         )
         .await
     } else {
-        lng_trs(
-            lng,
-            "Unable to get message ID",
-            "메시지 ID를 가져올 수 없었어",
-        )
-        .to_string()
+        tr(lng, "COMMON_MESSAGE_ID_FAILED").to_string()
     };
 
     respond_ephemeral_embed(ctx, command, &respstr).await;
 }
 
-pub async fn handle_spy_channel(ctx: &Context, command: &CommandInteraction, lng: bool) {
+pub async fn handle_spy_channel(ctx: &Context, command: &CommandInteraction, lng: Lang) {
     let route = Route::Channel {
         channel_id: command.channel_id.get().into(),
     };
@@ -87,15 +73,15 @@ pub async fn handle_spy_channel(ctx: &Context, command: &CommandInteraction, lng
         ctx,
         route,
         lng,
-        ("Channel not found", "채널을 찾을 수 없었어"),
-        ("Data is too long", "데이터가 너무 길어"),
+        "SPY_CHANNEL_NOT_FOUND",
+        "SPY_DATA_TOO_LONG",
     )
     .await;
 
     respond_ephemeral_embed(ctx, command, &respstr).await;
 }
 
-pub async fn handle_spy_profile(ctx: &Context, command: &CommandInteraction, lng: bool) {
+pub async fn handle_spy_profile(ctx: &Context, command: &CommandInteraction, lng: Lang) {
     if let Err(e) = command.defer(&ctx.http).await {
         eprintln!("[ERROR] Command defer(): {:?}", e);
         return;
@@ -119,19 +105,19 @@ pub async fn handle_spy_profile(ctx: &Context, command: &CommandInteraction, lng
                         if let Some(ref servername) = member.nick {
                             embed = embed.description(format!(
                                 "**{}:** `{}`\n**{}:** `{}`\n**{}:** `{}`",
-                                lng_trs(lng, "Name", "이름"),
+                                tr(lng, "SPY_NAME"),
                                 username,
-                                lng_trs(lng, "Global Name", "전역 이름"),
+                                tr(lng, "SPY_GLOBAL_NAME"),
                                 global_display_name,
-                                lng_trs(lng, "Server Name", "서버 이름"),
+                                tr(lng, "SPY_SERVER_NAME"),
                                 servername
                             ));
                         } else {
                             embed = embed.description(format!(
                                 "**{}:** `{}`\n**{}:** `{}`",
-                                lng_trs(lng, "Name", "이름"),
+                                tr(lng, "SPY_NAME"),
                                 username,
-                                lng_trs(lng, "Global Name", "전역 이름"),
+                                tr(lng, "SPY_GLOBAL_NAME"),
                                 global_display_name
                             ));
                         }
@@ -161,17 +147,13 @@ pub async fn handle_spy_profile(ctx: &Context, command: &CommandInteraction, lng
                                     .thumbnail(update_avatar_size(&user.face()))
                                     .description(format!(
                                         "**{}:** `{}`",
-                                        lng_trs(lng, "Name", "이름"),
+                                        tr(lng, "SPY_NAME"),
                                         user.name
                                     ));
                             }
                             Err(e) => {
                                 eprintln!("[ERROR] get_user_info: {:?}", e);
-                                embed = embed.description(lng_trs(
-                                    lng,
-                                    "User not found",
-                                    "유저를 찾을 수 없었어",
-                                ));
+                                embed = embed.description(tr(lng, "SPY_USER_NOT_FOUND"));
                             }
                         }
                     }
@@ -188,11 +170,7 @@ pub async fn handle_spy_profile(ctx: &Context, command: &CommandInteraction, lng
             } else if let Err(e) = command
                 .create_followup(
                     &ctx.http,
-                    CreateInteractionResponseFollowup::new().content(lng_trs(
-                        lng,
-                        "User not found",
-                        "유저를 찾을 수 없었어",
-                    )),
+                    CreateInteractionResponseFollowup::new().content(tr(lng, "SPY_USER_NOT_FOUND")),
                 )
                 .await
             {
@@ -202,11 +180,7 @@ pub async fn handle_spy_profile(ctx: &Context, command: &CommandInteraction, lng
             .create_followup(
                 &ctx.http,
                 CreateInteractionResponseFollowup::new()
-                    .content(lng_trs(
-                        lng,
-                        "User ID field is empty",
-                        "유저 ID란이 비어있어",
-                    ))
+                    .content(tr(lng, "SPY_USER_ID_EMPTY"))
                     .ephemeral(true),
             )
             .await

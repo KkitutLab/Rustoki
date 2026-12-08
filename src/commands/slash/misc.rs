@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use super::respond_ephemeral_embed;
 use crate::response::{get_response, get_special_response, Resp};
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 
 pub async fn handle_ping(ctx: &Context, command: &CommandInteraction) {
     let ts = command.id.created_at();
@@ -45,7 +45,7 @@ pub async fn handle_dont_chat(
     command: &CommandInteraction,
     pool: &MySqlPool,
     blacklist_guilds: &Arc<Mutex<Vec<u64>>>,
-    lng: bool,
+    lng: Lang,
 ) {
     let respstr = if let Some(guild_id) = command.guild_id {
         if let Some(ref member) = command.member {
@@ -67,13 +67,9 @@ pub async fn handle_dont_chat(
                                         let mut guard = blacklist_guilds.lock().await;
                                         guard.retain(|&id| id != guild_id.get());
                                     }
-                                    lng_trs(lng, "I can now chat", "이제 대화할 수 있어")
+                                    tr(lng, "DONT_CHAT_ALLOWED")
                                 }
-                                Err(_) => lng_trs(
-                                    lng,
-                                    "Failed to allow chatting due to DB error",
-                                    "대화 허용을 위한 DB 접근에 실패했어",
-                                ),
+                                Err(_) => tr(lng, "DONT_CHAT_ALLOW_DB_ERROR"),
                             }
                         } else {
                             match sqlx::query(
@@ -88,33 +84,25 @@ pub async fn handle_dont_chat(
                                         let mut guard = blacklist_guilds.lock().await;
                                         guard.push(guild_id.get());
                                     }
-                                    lng_trs(lng, "I can no longer chat", "이제 대화할 수 없어")
+                                    tr(lng, "DONT_CHAT_BLOCKED")
                                 }
-                                Err(_) => lng_trs(
-                                    lng,
-                                    "Failed to block chatting due to DB error",
-                                    "대화 차단을 위한 DB 접근에 실패했어",
-                                ),
+                                Err(_) => tr(lng, "DONT_CHAT_BLOCK_DB_ERROR"),
                             }
                         }
                     } else {
-                        lng_trs(lng, "Option value invalid", "옵션 값이 잘못되었어")
+                        tr(lng, "COMMON_OPTION_INVALID")
                     }
                 } else {
-                    lng_trs(lng, "Option value missing", "옵션 값이 없어")
+                    tr(lng, "COMMON_OPTION_MISSING")
                 }
             } else {
-                lng_trs(lng, "You are not an admin.", "넌 관리자가 아니야")
+                tr(lng, "COMMON_ADMIN_ONLY")
             }
         } else {
-            lng_trs(
-                lng,
-                "Unable to get Your member info",
-                "너의 맴버 정보를 가져올 수 없었어",
-            )
+            tr(lng, "COMMON_MEMBER_INFO_FAILED")
         }
     } else {
-        lng_trs(lng, "There isn't a guild", "여긴 서버가 아니야")
+        tr(lng, "COMMON_GUILD_ONLY")
     };
 
     respond_ephemeral_embed(ctx, command, respstr).await;
@@ -124,7 +112,7 @@ pub async fn handle_call(
     ctx: &Context,
     command: &CommandInteraction,
     resp: &Arc<Mutex<Vec<Resp>>>,
-    lng: bool,
+    lng: Lang,
 ) {
     let respstr;
     if let Some(opt) = command.data.options.first() {
@@ -158,11 +146,10 @@ pub async fn handle_call(
                 respstr = "?".to_string();
             }
         } else {
-            respstr =
-                lng_trs(lng, "Answer string is invalid", "질문 문자열에 오류가 있어").to_string();
+            respstr = tr(lng, "CALL_ANSWER_INVALID").to_string();
         }
     } else {
-        respstr = lng_trs(lng, "Your answer is empty", "답변이 비었어").to_string();
+        respstr = tr(lng, "CALL_ANSWER_EMPTY").to_string();
     }
 
     if let Err(e) = command

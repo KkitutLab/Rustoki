@@ -4,9 +4,9 @@ use serenity::all::{
 use serenity::prelude::Context;
 use sha2::Digest;
 
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 
-pub async fn handle_match(ctx: &Context, command: &CommandInteraction, lng: bool) {
+pub async fn handle_match(ctx: &Context, command: &CommandInteraction, lng: Lang) {
     if let Err(e) = command.defer(&ctx.http).await {
         eprintln!("[ERROR] Command defer(): {:?}", e);
         return;
@@ -53,11 +53,7 @@ pub async fn handle_match(ctx: &Context, command: &CommandInteraction, lng: bool
                 .create_followup(
                     &ctx.http,
                     CreateInteractionResponseFollowup::new()
-                        .content(lng_trs(
-                            lng,
-                            "Please select both users.",
-                            "두 유저를 모두 선택해주세요.",
-                        ))
+                        .content(tr(lng, "MATCH_BOTH_USERS"))
                         .ephemeral(true),
                 )
                 .await

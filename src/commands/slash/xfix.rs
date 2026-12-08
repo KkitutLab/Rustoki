@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use super::respond_ephemeral_embed;
 use crate::constants::BOT_USERID;
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 
 pub type XfixStore = Arc<Mutex<HashSet<u64>>>;
 pub const XFIX_WEBHOOK_NAME: &str = "rustoki_xfix";
@@ -120,32 +120,21 @@ pub async fn handle_xfix(
     command: &CommandInteraction,
     xfix: &XfixStore,
     pool: &MySqlPool,
-    lng: bool,
+    lng: Lang,
 ) {
     let Some(guild_id) = command.guild_id else {
-        respond_ephemeral_embed(ctx, command, lng_trs(lng, "There isn't a guild", "여긴 서버가 아니야"))
-            .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "COMMON_GUILD_ONLY")).await;
         return;
     };
 
     if !is_admin(command) {
-        respond_ephemeral_embed(
-            ctx,
-            command,
-            lng_trs(lng, "You are not an admin.", "넌 관리자가 아니야"),
-        )
-        .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "COMMON_ADMIN_ONLY")).await;
         return;
     }
 
     let guild_id_raw = guild_id.get();
     if xfix.lock().await.contains(&guild_id_raw) {
-        respond_ephemeral_embed(
-            ctx,
-            command,
-            lng_trs(lng, "xfix is already enabled", "xfix가 이미 켜져있어"),
-        )
-        .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "XFIX_ALREADY_ENABLED")).await;
         return;
     }
 
@@ -156,29 +145,11 @@ pub async fn handle_xfix(
     {
         Ok(_) => {
             xfix.lock().await.insert(guild_id_raw);
-            respond_ephemeral_embed(
-                ctx,
-                command,
-                lng_trs(
-                    lng,
-                    "xfix enabled: x.com post links will be reposted as fixupx",
-                    "xfix를 켰어: x.com 게시물 링크는 fixupx로 바꿔서 다시 올릴게",
-                ),
-            )
-            .await;
+            respond_ephemeral_embed(ctx, command, tr(lng, "XFIX_ENABLED")).await;
         }
         Err(e) => {
             eprintln!("[ERROR] Command xfix insert: {:?}", e);
-            respond_ephemeral_embed(
-                ctx,
-                command,
-                lng_trs(
-                    lng,
-                    "An error occurred while saving to the database",
-                    "DB에 저장하던 중에 오류가 발생했어",
-                ),
-            )
-            .await;
+            respond_ephemeral_embed(ctx, command, tr(lng, "ERROR_DB_SAVE")).await;
         }
     }
 }
@@ -188,32 +159,21 @@ pub async fn handle_xfix_del(
     command: &CommandInteraction,
     xfix: &XfixStore,
     pool: &MySqlPool,
-    lng: bool,
+    lng: Lang,
 ) {
     let Some(guild_id) = command.guild_id else {
-        respond_ephemeral_embed(ctx, command, lng_trs(lng, "There isn't a guild", "여긴 서버가 아니야"))
-            .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "COMMON_GUILD_ONLY")).await;
         return;
     };
 
     if !is_admin(command) {
-        respond_ephemeral_embed(
-            ctx,
-            command,
-            lng_trs(lng, "You are not an admin.", "넌 관리자가 아니야"),
-        )
-        .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "COMMON_ADMIN_ONLY")).await;
         return;
     }
 
     let guild_id_raw = guild_id.get();
     if !xfix.lock().await.contains(&guild_id_raw) {
-        respond_ephemeral_embed(
-            ctx,
-            command,
-            lng_trs(lng, "xfix is not enabled", "xfix가 켜져있지 않아"),
-        )
-        .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "XFIX_NOT_ENABLED")).await;
         return;
     }
 
@@ -224,25 +184,11 @@ pub async fn handle_xfix_del(
     {
         Ok(_) => {
             xfix.lock().await.remove(&guild_id_raw);
-            respond_ephemeral_embed(
-                ctx,
-                command,
-                lng_trs(lng, "xfix has been deleted", "xfix를 껐어"),
-            )
-            .await;
+            respond_ephemeral_embed(ctx, command, tr(lng, "XFIX_DISABLED")).await;
         }
         Err(e) => {
             eprintln!("[ERROR] Command xfix delete: {:?}", e);
-            respond_ephemeral_embed(
-                ctx,
-                command,
-                lng_trs(
-                    lng,
-                    "An error occurred while deleting from the DB",
-                    "DB에서 삭제하던 중에 오류가 발생했어",
-                ),
-            )
-            .await;
+            respond_ephemeral_embed(ctx, command, tr(lng, "ERROR_DB_DELETE")).await;
         }
     }
 }

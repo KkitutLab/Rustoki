@@ -3,9 +3,9 @@ use serenity::all::{
 };
 use serenity::prelude::Context;
 
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 
-pub async fn handle_inquiry(ctx: &Context, command: &CommandInteraction, lng: bool) {
+pub async fn handle_inquiry(ctx: &Context, command: &CommandInteraction, lng: Lang) {
     if let Err(e) = command
         .create_response(
             &ctx.http,
@@ -13,12 +13,8 @@ pub async fn handle_inquiry(ctx: &Context, command: &CommandInteraction, lng: bo
                 CreateInteractionResponseMessage::new()
                     .embed(
                         CreateEmbed::new()
-                            .title(lng_trs(lng, "please DM!", "DM ㄱㄱ!"))
-                            .description(lng_trs(
-                                lng,
-                                "Simply send a DM to the bot to use it!",
-                                "단순히 봇에게 DM을 보내서 이용해줘!",
-                            ))
+                            .title(tr(lng, "INQUIRY_DM_TITLE"))
+                            .description(tr(lng, "INQUIRY_DM"))
                             .color(0xFFAAAA),
                     )
                     .ephemeral(true),

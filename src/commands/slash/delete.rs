@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::constants::GUILD_ID;
-use crate::utils::lng_trs;
+use crate::utils::{tr, tr_args, Lang};
 
 pub type DeleteMessagesStore = Arc<
     Mutex<
@@ -27,7 +27,7 @@ pub async fn handle_delete_select(
     delete_messages: &DeleteMessagesStore,
     dm_channels: &Arc<Mutex<Vec<(u64, u64)>>>,
     is_first: bool,
-    lng: bool,
+    lng: Lang,
 ) {
     if let Err(e) = command.defer_ephemeral(&ctx.http).await {
         eprintln!("[ERROR] Command defer(): {:?}", e);
@@ -91,54 +91,32 @@ pub async fn handle_delete_select(
                         }
 
                         if duplicate {
-                            respstr =
-                                lng_trs(lng, "Value is duplicated", "값이 중복이야").to_string();
+                            respstr = tr(lng, "DELETE_DUPLICATE").to_string();
                         } else {
                             respstr = format!(
                                 "{}\nID: {}",
                                 if is_first {
-                                    lng_trs(lng, "First Message Selected", "첫 메시지를 선택했어")
+                                    tr(lng, "DELETE_FIRST_SELECTED")
                                 } else {
-                                    lng_trs(lng, "End Message Selected", "마지막 메시지를 선택했어")
+                                    tr(lng, "DELETE_END_SELECTED")
                                 },
                                 message_id.to_message_id().link(channel_id, Some(guild_id))
                             );
                         }
                     } else {
-                        respstr = lng_trs(
-                            lng,
-                            "Cannot use in admin DM channel",
-                            "관리자 DM 채널에선 사용할 수 없어",
-                        )
-                        .to_string();
+                        respstr = tr(lng, "DELETE_ADMIN_DM").to_string();
                     }
                 } else {
-                    respstr = lng_trs(
-                        lng,
-                        "You do not have permission to manage messages",
-                        "넌 메시지 관리 권한이 없어",
-                    )
-                    .to_string();
+                    respstr = tr(lng, "DELETE_USER_PERMISSION").to_string();
                 }
             } else {
-                respstr = lng_trs(
-                    lng,
-                    "Unable to get Your member info",
-                    "너의 맴버 정보를 가져올 수 없었어",
-                )
-                .to_string();
+                respstr = tr(lng, "COMMON_MEMBER_INFO_FAILED").to_string();
             }
         } else {
-            respstr =
-                lng_trs(lng, "Only available in guilds", "길드에서만 사용 가능해").to_string();
+            respstr = tr(lng, "COMMON_GUILD_ONLY_SHORT").to_string();
         }
     } else {
-        respstr = lng_trs(
-            lng,
-            "Unable to get message ID",
-            "메시지 ID를 가져올 수 없었어",
-        )
-        .to_string();
+        respstr = tr(lng, "COMMON_MESSAGE_ID_FAILED").to_string();
     }
 
     edit_ephemeral_embed(ctx, command, &respstr).await;
@@ -162,7 +140,7 @@ pub async fn handle_delete_run(
     ctx: &Context,
     command: &CommandInteraction,
     delete_messages: &DeleteMessagesStore,
-    lng: bool,
+    lng: Lang,
 ) {
     if let Err(e) = command.defer_ephemeral(&ctx.http).await {
         eprintln!("[ERROR] Command defer(): {:?}", e);
@@ -184,33 +162,13 @@ pub async fn handle_delete_run(
 
                     if let Some(entry) = entry_opt {
                         if entry.1 .0 == 0 {
-                            respstr = lng_trs(
-                                lng,
-                                "First message not selected",
-                                "첫 메시지가 선택되지 않았어",
-                            )
-                            .to_string();
+                            respstr = tr(lng, "DELETE_FIRST_NOT_SELECTED").to_string();
                         } else if entry.2 .0 == 0 {
-                            respstr = lng_trs(
-                                lng,
-                                "End message not selected",
-                                "끝 메시지가 선택되지 않았어",
-                            )
-                            .to_string();
+                            respstr = tr(lng, "DELETE_END_NOT_SELECTED").to_string();
                         } else if entry.1 .1 != entry.2 .1 {
-                            respstr = lng_trs(
-                                lng,
-                                "Each message has a different guild",
-                                "각 메시지의 길드가 달라",
-                            )
-                            .to_string();
+                            respstr = tr(lng, "DELETE_DIFFERENT_GUILD").to_string();
                         } else if entry.1 .2 != entry.2 .2 {
-                            respstr = lng_trs(
-                                lng,
-                                "Each message has a different channel",
-                                "각 메시지의 채널이 달라",
-                            )
-                            .to_string();
+                            respstr = tr(lng, "DELETE_DIFFERENT_CHANNEL").to_string();
                         } else {
                             let (start_id, end_id) = if entry.1 .0 < entry.2 .0 {
                                 (entry.1 .0, entry.2 .0)
@@ -270,30 +228,12 @@ pub async fn handle_delete_run(
                             }
 
                             if let Some(e) = failed_error {
-                                respstr = format!(
-                                    "{}: {}",
-                                    lng_trs(
-                                        lng,
-                                        "Failed to fetch messages",
-                                        "메시지 가져오기에 실패했어"
-                                    ),
-                                    e
-                                );
+                                respstr = format!("{}: {}", tr(lng, "DELETE_FETCH_FAILED"), e);
                             } else if messages_to_delete.is_empty() {
                                 if reached_max_loops {
-                                    respstr = lng_trs(
-                                        lng,
-                                        "Too many messages to delete. (over) Please select a smaller range",
-                                        "삭제할 메시지가 너무 많아. (1000 초과) 더 작은 범위를 선택해줘",
-                                    )
-                                    .to_string();
+                                    respstr = tr(lng, "DELETE_TOO_MANY").to_string();
                                 } else {
-                                    respstr = lng_trs(
-                                        lng,
-                                        "No messages to delete",
-                                        "삭제할 메시지가 없어",
-                                    )
-                                    .to_string();
+                                    respstr = tr(lng, "DELETE_NOTHING").to_string();
                                 }
                             } else {
                                 let mut delete_error = None;
@@ -303,11 +243,7 @@ pub async fn handle_delete_run(
                                     {
                                         delete_error = Some(format!(
                                             "{}: {}",
-                                            lng_trs(
-                                                lng,
-                                                "Failed to delete messages",
-                                                "메시지 삭제에 실패했어"
-                                            ),
+                                            tr(lng, "DELETE_DELETE_FAILED"),
                                             e
                                         ));
                                         break;
@@ -317,14 +253,10 @@ pub async fn handle_delete_run(
                                 if let Some(e) = delete_error {
                                     respstr = e;
                                 } else {
-                                    respstr = format!(
-                                        "{} {}",
-                                        messages_to_delete.len(),
-                                        lng_trs(
-                                            lng,
-                                            "messages deleted",
-                                            "개의 메시지가 삭제되었어"
-                                        )
+                                    respstr = tr_args(
+                                        lng,
+                                        "COMMON_MESSAGES_DELETED",
+                                        &[&messages_to_delete.len().to_string()],
                                     );
                                     let mut lock = delete_messages.lock().await;
                                     lock.retain(|(uid, _, _, _)| *uid != user_id);
@@ -332,39 +264,19 @@ pub async fn handle_delete_run(
                             }
                         }
                     } else {
-                        respstr = lng_trs(lng, "Not selected", "선택되지 않았어").to_string();
+                        respstr = tr(lng, "DELETE_NOT_SELECTED").to_string();
                     }
                 } else {
-                    respstr = lng_trs(
-                        lng,
-                        "I do not have permission to manage messages",
-                        "메시지 관리 권한이 없어",
-                    )
-                    .to_string();
+                    respstr = tr(lng, "DELETE_BOT_PERMISSION").to_string();
                 }
             } else {
-                respstr = lng_trs(
-                    lng,
-                    "Unable to check bot permissions",
-                    "내 권한을 확인할 수 없었어",
-                )
-                .to_string();
+                respstr = tr(lng, "COMMON_BOT_PERMISSION_CHECK_FAILED").to_string();
             }
         } else {
-            respstr = lng_trs(
-                lng,
-                "You do not have permission to manage messages",
-                "넌 메시지 관리 권한이 없어",
-            )
-            .to_string();
+            respstr = tr(lng, "DELETE_USER_PERMISSION").to_string();
         }
     } else {
-        respstr = lng_trs(
-            lng,
-            "Unable to get Your member info",
-            "너의 맴버 정보를 가져올 수 없었어",
-        )
-        .to_string();
+        respstr = tr(lng, "COMMON_MEMBER_INFO_FAILED").to_string();
     }
 
     edit_ephemeral_embed(ctx, command, &respstr).await;

@@ -1,13 +1,8 @@
+pub mod i18n;
 pub mod image;
 pub mod system;
 
-pub fn lng_trs<T>(is_korean: bool, en: T, ko: T) -> T {
-    if is_korean {
-        ko
-    } else {
-        en
-    }
-}
+pub use i18n::{tr, tr_args, Lang};
 
 pub fn parse_quoted<'a>(
     iter: &mut impl Iterator<Item = &'a str>,

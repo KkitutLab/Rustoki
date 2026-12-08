@@ -8,14 +8,26 @@ use crate::response::regions::W_WEATHER_REGIONS;
 use crate::response::special::SpecialMessage;
 use crate::response::{get_response, Resp};
 use crate::upboard::get_pin_icon_url;
-use crate::utils::{lng_trs, parse_quoted};
+use crate::utils::{parse_quoted, tr, tr_args, Lang};
 
 #[test]
-fn test_lng_trs() {
-    assert_eq!(lng_trs(true, "en", "ko"), "ko");
-    assert_eq!(lng_trs(false, "en", "ko"), "en");
-    assert_eq!(lng_trs(true, 10, 20), 20);
-    assert_eq!(lng_trs(false, 10, 20), 10);
+fn test_lang_from_locale() {
+    assert_eq!(Lang::from_locale("ko"), Lang::KoKr);
+    assert_eq!(Lang::from_locale("ko-KR"), Lang::KoKr);
+    assert_eq!(Lang::from_locale("zh-CN"), Lang::ZhCn);
+    assert_eq!(Lang::from_locale("en-US"), Lang::EnUs);
+    assert_eq!(Lang::from_locale("ja"), Lang::EnUs);
+}
+
+#[test]
+fn test_tr() {
+    assert_eq!(tr(Lang::EnUs, "COMMON_GUILD_ONLY"), "There isn't a guild");
+    assert_eq!(tr(Lang::KoKr, "COMMON_GUILD_ONLY"), "여긴 서버가 아니야");
+    assert_eq!(tr(Lang::ZhCn, "COMMON_GUILD_ONLY"), "这里不是服务器");
+    assert_eq!(
+        tr_args(Lang::ZhCn, "COMMON_MESSAGES_DELETED", &["5"]),
+        "5 条消息已删除"
+    );
 }
 
 #[test]

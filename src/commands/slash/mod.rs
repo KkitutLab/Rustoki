@@ -19,7 +19,7 @@ use tokio::sync::Mutex;
 
 use crate::constants::KKITUT_USERID;
 use crate::response::Resp;
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 use birthday::{handle_birthday, handle_birthday_button};
 use delete::{handle_delete_run, handle_delete_select, DeleteMessagesStore};
 use inquiry::handle_inquiry;
@@ -62,20 +62,11 @@ pub async fn dispatch_slash_command(
     trap_ids: &TrapIdsStore,
     xfix: &XfixStore,
 ) {
-    let lng = command.locale.as_str() == "ko";
+    let lng = Lang::from_locale(&command.locale);
     let cmdname = command.data.name.as_str();
 
     if cmdname.starts_with("z_") && command.user.id != KKITUT_USERID {
-        respond_ephemeral_embed(
-            ctx,
-            command,
-            lng_trs(
-                lng,
-                "Only the person who developed me can handle this command",
-                "나를 개발하는 사람만 이 명령어를 다룰 수 있어",
-            ),
-        )
-        .await;
+        respond_ephemeral_embed(ctx, command, tr(lng, "COMMON_DEVELOPER_ONLY")).await;
         return;
     }
 
@@ -107,11 +98,7 @@ pub async fn dispatch_slash_command(
                     &ctx.http,
                     CreateInteractionResponse::Message(
                         CreateInteractionResponseMessage::new()
-                            .content(lng_trs(
-                                lng,
-                                "command does not exist",
-                                "존재하지 않는 명령어야",
-                            ))
+                            .content(tr(lng, "COMMON_COMMAND_NOT_FOUND_PLAIN"))
                             .ephemeral(true),
                     ),
                 )
@@ -124,7 +111,7 @@ pub async fn dispatch_slash_command(
 }
 
 pub async fn dispatch_component(ctx: &Context, component: &ComponentInteraction, pool: &MySqlPool) {
-    let lng = component.locale.as_str() == "ko";
+    let lng = Lang::from_locale(&component.locale);
     let user_id = component.user.id.get();
     let parts: Vec<&str> = component.data.custom_id.as_str().split(':').collect();
 
@@ -180,7 +167,7 @@ pub async fn dispatch_component(ctx: &Context, component: &ComponentInteraction,
         return;
     } else if component.data.custom_id.starts_with('_') {
         let embed = CreateEmbed::new()
-            .title(lng_trs(lng, "It's a dummy button", "더미 버튼이야"))
+            .title(tr(lng, "COMMON_DUMMY_BUTTON"))
             .color(0xFFAAAA);
         if let Err(e) = component
             .create_response(
@@ -200,7 +187,7 @@ pub async fn dispatch_component(ctx: &Context, component: &ComponentInteraction,
     }
 
     let embed = CreateEmbed::new()
-        .title(lng_trs(lng, "Unknown error", "알 수 없는 오류야"))
+        .title(tr(lng, "COMMON_UNKNOWN_ERROR"))
         .color(0xFF0000);
     if let Err(e) = component
         .create_response(

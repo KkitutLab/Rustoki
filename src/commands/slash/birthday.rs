@@ -7,13 +7,13 @@ use serenity::prelude::Context;
 use sqlx::MySqlPool;
 
 use crate::db::get_row_datetime;
-use crate::utils::lng_trs;
+use crate::utils::{tr, Lang};
 
 pub async fn handle_birthday(
     ctx: &Context,
     command: &CommandInteraction,
     pool: &MySqlPool,
-    lng: bool,
+    lng: Lang,
 ) {
     let now = Local::now().time();
     if (now.hour() == 23 && now.minute() >= 59) || (now.hour() == 0 && now.minute() == 0) {
@@ -22,7 +22,7 @@ pub async fn handle_birthday(
                 &ctx.http,
                 CreateInteractionResponse::Message(
                     CreateInteractionResponseMessage::new()
-                        .content(lng_trs(lng, "It is maintenance time", "점검 시간이야"))
+                        .content(tr(lng, "BIRTHDAY_MAINTENANCE"))
                         .ephemeral(true),
                 ),
             )
@@ -63,11 +63,7 @@ pub async fn handle_birthday(
             };
 
             if is_okuser > 1 {
-                respstr = lng_trs(
-                    lng,
-                    "You can only set your birthday once a year. If a reset is required, please contact the administrator",
-                    "1년에 한번만 생일을 설정할 수 있어. 재설정이 필요하다면 담당자에게 문의해",
-                );
+                respstr = tr(lng, "BIRTHDAY_ONCE_A_YEAR");
             } else {
                 let month = (mmdd / 100) as u32;
                 let day = (mmdd % 100) as u32;
@@ -76,17 +72,13 @@ pub async fn handle_birthday(
                 let is_wrong_day = !(1..=31).contains(&day);
 
                 if is_wrong_month && is_wrong_day {
-                    respstr = lng_trs(lng, "Invalid date", "잘못된 날짜야");
+                    respstr = tr(lng, "BIRTHDAY_INVALID_DATE");
                 } else if is_wrong_day {
-                    respstr = lng_trs(lng, "Invalid day", "잘못된 일자야");
+                    respstr = tr(lng, "BIRTHDAY_INVALID_DAY");
                 } else if is_wrong_month {
-                    respstr = lng_trs(lng, "Invalid month", "잘못된 월이야");
+                    respstr = tr(lng, "BIRTHDAY_INVALID_MONTH");
                 } else if month == 2 && day > 29 {
-                    respstr = lng_trs(
-                        lng,
-                        "February cannot exceed 29 days",
-                        "2월은 29일을 초과할 수 없어",
-                    );
+                    respstr = tr(lng, "BIRTHDAY_FEB_MAX_DAYS");
                 } else if month == 2 && day == 29 {
                     let suffix = if is_okuser == 1 { "_update" } else { "" };
                     let bt1 = CreateButton::new(format!(
@@ -101,7 +93,7 @@ pub async fn handle_birthday(
                         suffix,
                         command.user.id.get()
                     ))
-                    .label(lng_trs(lng, "KEEP", "유지"))
+                    .label(tr(lng, "BIRTHDAY_KEEP"))
                     .style(ButtonStyle::Secondary);
                     let bt3 = CreateButton::new(format!(
                         "birthday_leap_backward{}:{}",
@@ -111,13 +103,9 @@ pub async fn handle_birthday(
                     .label("3/1")
                     .style(ButtonStyle::Primary);
                     let embed = CreateEmbed::new()
-                        .title(lng_trs(lng, "February 29th", "2월 29일"))
+                        .title(tr(lng, "BIRTHDAY_FEB29"))
                         .color(0xFFAAAA)
-                        .description(lng_trs(
-                            lng,
-                            "February 29th is a leap year.\nYou can push the date forward or backward or **keep it as is**",
-                            "2월 29일은 윤년이야.\n날짜를 당기거나 밀거나 **그대로 진행**할 수 있어",
-                        ));
+                        .description(tr(lng, "BIRTHDAY_LEAP_PROMPT"));
                     if let Err(e) = command
                         .create_followup(
                             &ctx.http,
@@ -143,7 +131,7 @@ pub async fn handle_birthday(
                             .await
                             .unwrap();
 
-                        respstr = lng_trs(lng, "Birthday is updated", "생일이 업데이트되었어");
+                        respstr = tr(lng, "BIRTHDAY_UPDATED");
                     } else {
                         sqlx::query("INSERT INTO birthday_user (id, data) VALUES (?, ?)")
                             .bind(user_id)
@@ -152,12 +140,12 @@ pub async fn handle_birthday(
                             .await
                             .unwrap();
 
-                        respstr = lng_trs(lng, "Birthday is set", "생일이 설정되었어");
+                        respstr = tr(lng, "BIRTHDAY_SET");
                     }
                 }
             }
         } else {
-            respstr = lng_trs(lng, "Invalid value", "올바르지 않은 값이야");
+            respstr = tr(lng, "BIRTHDAY_INVALID_VALUE");
         }
     } else {
         let record_opt = sqlx::query("SELECT time, unused FROM birthday_user WHERE id = ?")
@@ -178,17 +166,17 @@ pub async fn handle_birthday(
                     .execute(pool)
                     .await
                     .unwrap();
-                respstr = lng_trs(lng, "Removed successfully", "성공적으로 제거되었어");
+                respstr = tr(lng, "BIRTHDAY_REMOVED");
             } else {
                 sqlx::query("UPDATE birthday_user SET unused = true WHERE id = ?")
                     .bind(user_id)
                     .execute(pool)
                     .await
                     .unwrap();
-                respstr = lng_trs(lng, "Removed successfully", "성공적으로 제거되었어");
+                respstr = tr(lng, "BIRTHDAY_REMOVED");
             }
         } else {
-            respstr = lng_trs(lng, "I couldn't find you", "너를 찾을 수 없었어");
+            respstr = tr(lng, "BIRTHDAY_USER_NOT_FOUND");
         }
     }
 
@@ -212,7 +200,7 @@ pub async fn handle_birthday_button(
     component: &ComponentInteraction,
     pool: &MySqlPool,
     custom_id_prefix: &str,
-    lng: bool,
+    lng: Lang,
 ) {
     let user_id = component.user.id.get();
     let mmdd: u16 = if custom_id_prefix == "birthday_leap_forward"
@@ -228,9 +216,9 @@ pub async fn handle_birthday_button(
     };
 
     let message = if custom_id_prefix.ends_with("_update") {
-        lng_trs(lng, "Birthday is updated", "생일이 업데이트되었어")
+        tr(lng, "BIRTHDAY_UPDATED")
     } else {
-        lng_trs(lng, "Birthday is set", "생일이 설정되었어")
+        tr(lng, "BIRTHDAY_SET")
     };
 
     if custom_id_prefix.ends_with("_update") {
