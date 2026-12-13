@@ -4,6 +4,10 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use super::extra::{
+    detect_infinity_bound, eval_extra_builtin, eval_optimize_1d, integrate_improper_f64,
+    is_extra_builtin_fn,
+};
 use super::float512::{F512, MAX_DISPLAY_DIGITS};
 use super::int512::{I512, U512};
 use super::num::{MathError, Num, DEFAULT_DEC_DIGITS};
@@ -12,8 +16,14 @@ use super::plot::sample::{
     build_analyze_func, build_deriv_plot, build_integral_plot, build_parametric_plot,
     build_plot_2d, build_plot_3d, build_polar_plot, build_solve_plot,
 };
+use super::series::{
+    eval_fourier_series, eval_inverse_laplace, eval_laplace_transform, eval_taylor_series,
+    FourierKind,
+};
 use super::symbolic::{
-    contains_var, diff_expr, extract_quadratic, format_expr, simplify_expr, subst_expr,
+    contains_var, diff_expr, expand_expr, extract_poly_coeffs, extract_quadratic,
+    factor_out_rational_roots, factor_poly_expr, find_free_var, format_expr, indefinite_integrate,
+    simplify_expr, simplify_full_expr, subst_expr,
 };
 
 const MAX_STEPS: usize = 100_000;
@@ -33,11 +43,11 @@ pub enum Val {
 
 impl Val {
     #[inline]
-    fn num(n: Num) -> Self {
+    pub(crate) fn num(n: Num) -> Self {
         Self::Num(Box::new(n))
     }
 
-    fn as_num(&self) -> Result<Num, EvalError> {
+    pub(crate) fn as_num(&self) -> Result<Num, EvalError> {
         match self {
             Self::Num(n) => Ok(**n),
             Self::Bool(b) => Ok(if *b { Num::ONE } else { Num::ZERO }),
@@ -107,14 +117,14 @@ pub struct EvalOutput {
 }
 
 /// Zero-overhead environment (uses small flat Vecs — zero HashMap allocation for pure math).
-struct Env {
-    vars: Vec<(String, Val)>,
+pub(crate) struct Env {
+    pub(crate) vars: Vec<(String, Val)>,
     funs: Vec<UserFun>,
     steps: usize,
     call_depth: usize,
     list_budget: usize,
-    render_plots: bool,
-    image: Option<(Vec<u8>, &'static str)>,
+    pub(crate) render_plots: bool,
+    pub(crate) image: Option<(Vec<u8>, &'static str)>,
 }
 
 impl Env {
@@ -131,7 +141,7 @@ impl Env {
     }
 
     #[inline]
-    fn tick(&mut self) -> Result<(), EvalError> {
+    pub(crate) fn tick(&mut self) -> Result<(), EvalError> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
             return Err(EvalError::Runtime(
@@ -141,7 +151,7 @@ impl Env {
         Ok(())
     }
 
-    fn alloc_list_elems(&mut self, count: usize) -> Result<(), EvalError> {
+    pub(crate) fn alloc_list_elems(&mut self, count: usize) -> Result<(), EvalError> {
         self.list_budget = self.list_budget.saturating_add(count);
         if self.list_budget > MAX_LIST_ELEMS {
             return Err(EvalError::Runtime(
@@ -176,7 +186,7 @@ impl Env {
         mark
     }
 
-    fn pop_to(&mut self, mark: usize) {
+    pub(crate) fn pop_to(&mut self, mark: usize) {
         self.vars.truncate(mark);
     }
 
@@ -254,7 +264,7 @@ fn eval_program_inner(stmts: &[Stmt], render_plots: bool) -> Result<Option<EvalO
     }))
 }
 
-fn eval_expr(expr: &Expr, env: &mut Env) -> Result<Val, EvalError> {
+pub(crate) fn eval_expr(expr: &Expr, env: &mut Env) -> Result<Val, EvalError> {
     env.tick()?;
     match expr {
         Expr::Num(n) => Ok(Val::num(*n)),
@@ -595,10 +605,62 @@ fn eval_call(name: &str, args: &[Expr], bracket: bool, env: &mut Env) -> Result<
         "n" => return eval_n_precision(args, env),
         "if" => return eval_if_call(args, env),
         "d" | "diff" | "deriv" => return eval_d(args, env),
-        "integrate" | "integ" => return eval_integrate(args, env),
+        "integrate" | "integ" | "nintegrate" => return eval_integrate(args, env),
         "limit" => return eval_limit(args, env),
-        "solve" => return eval_solve(args, env),
+        "solve" | "nsolve" => return eval_solve(args, env),
         "findroot" => return eval_find_root(args, env),
+        "fouriertrigseries" => return eval_fourier_series(args, env, FourierKind::Trig),
+        "fouriercosseries" => return eval_fourier_series(args, env, FourierKind::Cos),
+        "fouriersinseries" => return eval_fourier_series(args, env, FourierKind::Sin),
+        "series" => return eval_taylor_series(args, env, false),
+        "normal" => {
+            if args.len() == 1 {
+                if let Expr::Call {
+                    name: inner_name,
+                    args: inner_args,
+                    ..
+                } = &args[0]
+                {
+                    if inner_name == "series" {
+                        return eval_taylor_series(inner_args, env, true);
+                    }
+                }
+                return Ok(Val::Str(format_expr(&simplify_full_expr(
+                    args[0].clone(),
+                    env,
+                ))));
+            }
+            return Err(EvalError::Runtime("Normal[식] 형식으로 입력해줘".into()));
+        }
+        "laplacetransform" => return eval_laplace_transform(args, env),
+        "inverselaplacetransform" => return eval_inverse_laplace(args, env),
+        "expand" => {
+            if args.len() != 1 {
+                return Err(EvalError::Runtime("Expand[식] 형식으로 입력해줘".into()));
+            }
+            let res = expand_expr(&args[0]);
+            return Ok(Val::Str(format_expr(&res)));
+        }
+        "simplify" | "fullsimplify" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err(EvalError::Runtime("Simplify[식] 형식으로 입력해줘".into()));
+            }
+            let res = simplify_full_expr(args[0].clone(), env);
+            return Ok(Val::Str(format_expr(&res)));
+        }
+        "factor" => {
+            if args.len() == 1 {
+                if let Some(var) = find_free_var(&args[0]) {
+                    if let Some(factored) = factor_poly_expr(&args[0], &var, env) {
+                        return Ok(Val::Str(format_expr(&factored)));
+                    }
+                    return Err(EvalError::Runtime("이 다항식은 인수분해할 수 없어".into()));
+                }
+            }
+            // Fall through to integer factorization (`Factor[360]`) when no free variable exists
+        }
+        "nmaximize" | "findmaximum" => return eval_optimize_1d(args, env, true),
+        "nminimize" | "findminimum" => return eval_optimize_1d(args, env, false),
         "plot" => return eval_plot_2d(args, env),
         "plot3d" => return eval_plot_3d(args, env),
         "polarplot" => return eval_polar_plot(args, env),
@@ -785,13 +847,28 @@ fn eval_at_f512(var: &str, body: &Expr, x: F512, env: &mut Env) -> Result<F512, 
     Ok(res?.as_num()?.to_f512()?)
 }
 
-/// 512-bit Romberg numerical integration: `Integrate[expr, {x, a, b}]` or `Integ[expr, x, a, b]`.
+/// Symbolic indefinite integration `Integrate[expr, x]`, 512-bit Romberg definite
+/// integration `Integrate[expr, {x, a, b}]`, and improper `NIntegrate` with `±Infinity`.
 fn eval_integrate(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
+    // Indefinite symbolic integration: `Integrate[expr, x]`
+    if args.len() == 2 {
+        if let Expr::Ident(var) = &args[1] {
+            let anti = indefinite_integrate(&args[0], var).ok_or_else(|| {
+                EvalError::Runtime(
+                    "이 식의 기호 부정적분을 구할 수 없어 (정적분은 Integrate[식, {x, a, b}] 사용)"
+                        .into(),
+                )
+            })?;
+            return Ok(Val::Str(format_expr(&anti)));
+        }
+    }
+
     let (body, var, a_expr, b_expr) = match args.len() {
         2 => {
             let Expr::List(spec) = &args[1] else {
                 return Err(EvalError::Runtime(
-                    "Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
+                    "Integrate[식, x] 또는 Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘"
+                        .into(),
                 ));
             };
             if spec.len() != 3 {
@@ -819,10 +896,55 @@ fn eval_integrate(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         }
         _ => {
             return Err(EvalError::Runtime(
-                "Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
+                "Integrate[식, x] 또는 Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘"
+                    .into(),
             ))
         }
     };
+
+    // Improper bounds (`-Infinity` / `Infinity`)
+    let inf_a = detect_infinity_bound(a_expr);
+    let inf_b = detect_infinity_bound(b_expr);
+    if inf_a.is_some() || inf_b.is_some() {
+        let mut flipped = false;
+        let (lo_opt, hi_opt) = match (inf_a, inf_b) {
+            (Some(-1), Some(1)) => (None, None),
+            (Some(1), Some(-1)) => {
+                flipped = true;
+                (None, None)
+            }
+            (None, Some(1)) => (
+                Some(eval_expr(a_expr, env)?.as_num()?.to_f512()?.to_f64()),
+                None,
+            ),
+            (Some(-1), None) => (
+                None,
+                Some(eval_expr(b_expr, env)?.as_num()?.to_f512()?.to_f64()),
+            ),
+            (Some(1), None) => {
+                flipped = true;
+                (
+                    Some(eval_expr(b_expr, env)?.as_num()?.to_f512()?.to_f64()),
+                    None,
+                )
+            }
+            (None, Some(-1)) => {
+                flipped = true;
+                (
+                    None,
+                    Some(eval_expr(a_expr, env)?.as_num()?.to_f512()?.to_f64()),
+                )
+            }
+            _ => {
+                return Err(EvalError::Runtime("적분 구간이 올바르지 않아".into()));
+            }
+        };
+        let mut num_res = integrate_improper_f64(body, var, lo_opt, hi_opt)?;
+        if flipped {
+            num_res = num_res.neg();
+        }
+        return Ok(Val::num(num_res));
+    }
 
     let a = eval_expr(a_expr, env)?.as_num()?.to_f512()?;
     let b = eval_expr(b_expr, env)?.as_num()?.to_f512()?;
@@ -1070,6 +1192,68 @@ fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                     }
                 }
                 return Ok(Val::Str(out));
+            }
+        }
+    }
+
+    // 1.5 Exact degree >= 3 rational-root + deflated quadratic solver
+    if let Some(poly) = extract_poly_coeffs(&expand_expr(&f_expr), var, env) {
+        if poly.len() > 3 {
+            let (mut exact_roots, rem) = factor_out_rational_roots(&poly);
+            let mut extra_complex: Vec<String> = Vec::new();
+            let mut solved_all = rem.len() <= 1;
+            if rem.len() == 2 && !rem[1].is_zero() {
+                exact_roots.push(rem[0].neg().div(rem[1])?);
+                solved_all = true;
+            } else if rem.len() == 3 && !rem[2].is_zero() {
+                let (c0, c1, c2) = (rem[0], rem[1], rem[2]);
+                let two_a = c2.mul(Num::from_i64(2))?;
+                let disc = c1.mul(c1)?.sub(Num::from_i64(4).mul(c2)?.mul(c0)?)?;
+                match disc.cmp_num(Num::ZERO) {
+                    Ordering::Equal => exact_roots.push(c1.neg().div(two_a)?),
+                    Ordering::Greater => {
+                        let sd = disc.sqrt()?;
+                        exact_roots.push(c1.neg().sub(sd)?.div(two_a)?);
+                        exact_roots.push(c1.neg().add(sd)?.div(two_a)?);
+                    }
+                    Ordering::Less => {
+                        let re = c1.neg().div(two_a)?;
+                        let im = disc.neg().sqrt()?.div(two_a)?.abs();
+                        let im_s = if im.eq_num(Num::ONE) {
+                            "i".to_string()
+                        } else {
+                            format!("{}i", format_root_num(im))
+                        };
+                        if re.is_zero() {
+                            extra_complex.push(format!("{var} = -{im_s}"));
+                            extra_complex.push(format!("{var} = {im_s}"));
+                        } else {
+                            let rs = format_root_num(re);
+                            extra_complex.push(format!("{var} = {rs} - {im_s}"));
+                            extra_complex.push(format!("{var} = {rs} + {im_s}"));
+                        }
+                    }
+                }
+                solved_all = true;
+            }
+            if solved_all && (!exact_roots.is_empty() || !extra_complex.is_empty()) {
+                exact_roots.sort_by(|a, b| a.cmp_num(*b));
+                exact_roots.dedup_by(|a, b| a.eq_num(*b));
+                let real_f64: Vec<f64> = exact_roots
+                    .iter()
+                    .filter_map(|r| r.to_f512().ok().map(|f| f.to_f64()))
+                    .collect();
+                let mut parts: Vec<String> = exact_roots
+                    .into_iter()
+                    .map(|r| format!("{var} = {}", format_root_num(r)))
+                    .collect();
+                parts.extend(extra_complex);
+                if env.render_plots {
+                    if let Some(png) = build_solve_plot(&f_expr, var, &real_f64) {
+                        env.image = Some((png, "solve.png"));
+                    }
+                }
+                return Ok(Val::Str(parts.join(", ")));
             }
         }
     }
@@ -1629,10 +1813,10 @@ fn is_builtin_fn(name: &str) -> bool {
             | "tr"
             | "transpose"
             | "inverse"
-    )
+    ) || is_extra_builtin_fn(name)
 }
 
-fn require_arity(args: &[Val], expected: usize) -> Result<(), EvalError> {
+pub(crate) fn require_arity(args: &[Val], expected: usize) -> Result<(), EvalError> {
     if args.len() != expected {
         return Err(EvalError::Runtime(
             "함수 인자 개수가 맞지 않아".into(),
@@ -1641,7 +1825,7 @@ fn require_arity(args: &[Val], expected: usize) -> Result<(), EvalError> {
     Ok(())
 }
 
-fn collect_nums(args: &[Val]) -> Result<Vec<Num>, EvalError> {
+pub(crate) fn collect_nums(args: &[Val]) -> Result<Vec<Num>, EvalError> {
     if args.len() == 1 {
         if let Val::List(items) = &args[0] {
             let mut out = Vec::with_capacity(items.len());
@@ -2513,6 +2697,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
             require_arity(args, 1)?;
             eval_matrix_inverse(&args[0], env)
         }
+        other if is_extra_builtin_fn(other) => eval_extra_builtin(other, args, env),
         _ => Err(EvalError::NotCalculable),
     }
 }
@@ -2671,7 +2856,7 @@ fn count_primes(limit: usize) -> u64 {
     count
 }
 
-fn factorize_u512(mut n: U512, env: &mut Env) -> Result<Vec<U512>, EvalError> {
+pub(crate) fn factorize_u512(mut n: U512, env: &mut Env) -> Result<Vec<U512>, EvalError> {
     let mut factors = Vec::new();
     let mut d = 2u64;
     while d * d <= 1_000_000 {
@@ -2795,7 +2980,7 @@ fn pollard_rho(n: U512, env: &mut Env) -> Result<U512, EvalError> {
     ))
 }
 
-fn parse_matrix(v: &Val, require_square: bool) -> Result<Vec<Vec<Num>>, EvalError> {
+pub(crate) fn parse_matrix(v: &Val, require_square: bool) -> Result<Vec<Vec<Num>>, EvalError> {
     let Val::List(rows) = v else {
         return Err(EvalError::Runtime(
             "2차원 행렬(리스트의 리스트)이 필요해".into(),
@@ -2880,7 +3065,7 @@ fn eval_det(v: &Val) -> Result<Val, EvalError> {
 }
 
 /// Exact Gauss-Jordan matrix inverse over `Num` (`Int`/`Rat`/`F512`).
-fn eval_matrix_inverse(v: &Val, env: &mut Env) -> Result<Val, EvalError> {
+pub(crate) fn eval_matrix_inverse(v: &Val, env: &mut Env) -> Result<Val, EvalError> {
     let a = parse_matrix(v, true)?;
     let n = a.len();
     env.alloc_list_elems(n * n)?;

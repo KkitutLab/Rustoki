@@ -1009,6 +1009,25 @@ impl Parser {
                         });
                     }
                 }
+                // Fused Wolfram-Alpha shorthand like `sinh7t` -> `sinh(7 * t)`, `sin2x` -> `sin(2 * x)`
+                if let Some(call) = try_split_fused_unary(&s) {
+                    return Some(call);
+                }
+                // Space-separated unary math call like `sinh 7t` or `sin x`
+                if !self.peek().newline_before && is_shorthand_unary_fn(&s) {
+                    let starts_arg = matches!(
+                        &self.peek().kind,
+                        TokKind::Num(_) | TokKind::SqrtSym | TokKind::Ident(_)
+                    );
+                    if starts_arg && !matches!(&self.peek().kind, TokKind::Ident(n) if n == "xor") {
+                        let arg = self.parse_shorthand_arg()?;
+                        return Some(Expr::Call {
+                            name: s,
+                            args: vec![arg],
+                            bracket: false,
+                        });
+                    }
+                }
                 Some(Expr::Ident(s))
             }
             TokKind::LParen => {
@@ -1024,4 +1043,95 @@ impl Parser {
             _ => None,
         }
     }
+
+    /// Parses a tight shorthand function argument (`7t`, `2pi`, `x^2`) without consuming `+`, `-`, `*`, `/`.
+    fn parse_shorthand_arg(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_unary()?;
+        while !self.peek().newline_before && self.prev_can_implicit_mul() {
+            let starts_rhs = match &self.peek().kind {
+                TokKind::LParen | TokKind::SqrtSym => true,
+                TokKind::Ident(s) if s != "xor" => true,
+                _ => false,
+            };
+            if !starts_rhs {
+                break;
+            }
+            let rhs = self.parse_unary()?;
+            lhs = Expr::Binary(BinOp::Mul, Box::new(lhs), Box::new(rhs));
+        }
+        Some(lhs)
+    }
+}
+
+/// Unary math functions that accept Wolfram-Alpha-style shorthand (`sin x`, `sinh7t`, `sinh 7t`).
+fn is_shorthand_unary_fn(name: &str) -> bool {
+    matches!(
+        name,
+        "sin"
+            | "cos"
+            | "tan"
+            | "csc"
+            | "sec"
+            | "cot"
+            | "sinh"
+            | "cosh"
+            | "tanh"
+            | "asin"
+            | "acos"
+            | "atan"
+            | "arcsin"
+            | "arccos"
+            | "arctan"
+            | "asinh"
+            | "acosh"
+            | "atanh"
+            | "arcsinh"
+            | "arccosh"
+            | "arctanh"
+            | "exp"
+            | "ln"
+            | "sqrt"
+    )
+}
+
+/// Splits fused shorthand like `sinh7t` -> `sinh(7 * t)` or `sin2x` -> `sin(2 * x)`.
+/// Requires a digit immediately after the function prefix so English words (`cost`, `since`) never match.
+fn try_split_fused_unary(ident: &str) -> Option<Expr> {
+    // Preserve exact built-in names containing digits
+    if matches!(
+        ident,
+        "exp2" | "sqrt2" | "ln2" | "ln10" | "log2" | "log10" | "atan2" | "factorial2"
+    ) {
+        return None;
+    }
+    const PREFIXES: &[&str] = &[
+        "arcsinh", "arccosh", "arctanh", "arcsin", "arccos", "arctan", "asinh", "acosh", "atanh",
+        "sinh", "cosh", "tanh", "asin", "acos", "atan", "sin", "cos", "tan", "csc", "sec", "cot",
+        "exp", "ln", "sqrt",
+    ];
+    for &p in PREFIXES {
+        if let Some(rest) = ident.strip_prefix(p) {
+            if rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit()) {
+                let mut toks = lex(rest)?;
+                toks.push(Tok {
+                    kind: TokKind::Eof,
+                    newline_before: false,
+                });
+                let mut sub = Parser {
+                    toks,
+                    pos: 0,
+                    depth: 0,
+                };
+                let arg = sub.parse_expr(false)?;
+                if matches!(sub.peek().kind, TokKind::Eof) {
+                    return Some(Expr::Call {
+                        name: p.to_string(),
+                        args: vec![arg],
+                        bracket: false,
+                    });
+                }
+            }
+        }
+    }
+    None
 }

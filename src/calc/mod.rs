@@ -1,11 +1,13 @@
 //! Self-contained, 512-bit (`U512`/`I512`/`F512`) Wolfram-Alpha-style calculation engine.
 
 pub mod eval;
+pub mod extra;
 pub mod float512;
 pub mod int512;
 pub mod num;
 pub mod parser;
 pub mod plot;
+pub mod series;
 pub mod symbolic;
 
 #[cfg(test)]

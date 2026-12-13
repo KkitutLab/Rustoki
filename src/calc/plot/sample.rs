@@ -204,6 +204,34 @@ fn eval_fn_f64(name: &str, args: &[Expr], vars: &[(&str, f64)]) -> f64 {
         }
         "gamma" => gamma_f64(a0()),
         "factorial" | "fact" => gamma_f64(a0() + 1.0),
+        "erf" => crate::calc::extra::erf_f64(a0()),
+        "erfc" => crate::calc::extra::erfc_f64(a0()),
+        "zeta" => crate::calc::extra::zeta_f64(a0()),
+        "sinc" => {
+            let x = a0();
+            if x.abs() < 1e-12 {
+                1.0
+            } else {
+                x.sin() / x
+            }
+        }
+        "logisticsigmoid" | "sigmoid" => 1.0 / (1.0 + (-a0()).exp()),
+        "unitstep" => if a0() < 0.0 { 0.0 } else { 1.0 },
+        "heavisidetheta" => {
+            let x = a0();
+            if x < 0.0 {
+                0.0
+            } else if x > 0.0 {
+                1.0
+            } else {
+                0.5
+            }
+        }
+        "unitbox" => if a0().abs() <= 0.5 { 1.0 } else { 0.0 },
+        "unittriangle" => (1.0 - a0().abs()).max(0.0),
+        "squarewave" => crate::calc::extra::square_wave_f64(a0()),
+        "sawtoothwave" => crate::calc::extra::sawtooth_wave_f64(a0()),
+        "trianglewave" => crate::calc::extra::triangle_wave_f64(a0()),
         _ => f64::NAN,
     }
 }

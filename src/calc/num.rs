@@ -135,6 +135,18 @@ impl Num {
         !self.is_truthy()
     }
 
+    pub fn is_neg(self) -> bool {
+        match self {
+            Self::Int(i) => i.is_neg(),
+            Self::Rat(n, _) => n.is_neg(),
+            Self::Float(f) => f.neg && !f.zero,
+        }
+    }
+
+    pub fn format_compact(self) -> String {
+        format!("{self}")
+    }
+
     /// Parse a decimal/fractional/scientific literal. Exact `Int`/`Rat` up to 512-bit, else `F512`.
     pub fn parse_decimal(raw: &str) -> Option<Self> {
         let cleaned: String = raw.chars().filter(|&c| c != '_').collect();

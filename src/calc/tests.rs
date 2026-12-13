@@ -208,7 +208,10 @@ fn test_wolfram_integrate_limit_solve_findroot() {
     assert_eq!(raw("Solve[x^2 - 4x + 4 == 0, x]"), "x = 2");
     assert_eq!(raw("Solve[x^2 + 1 == 0, x]"), "x = -i, x = i");
     assert_eq!(raw("Solve[x^2 - 2x + 5 == 0, x]"), "x = 1 - 2i, x = 1 + 2i");
-    assert_eq!(raw("Solve[x^3 - 8 == 0, x]"), "x = 2");
+    assert_eq!(
+        raw("Solve[x^3 - 8 == 0, x]"),
+        "x = 2, x = -1 - 1.732050807568877i, x = -1 + 1.732050807568877i"
+    );
 
     // 512-bit Newton-Raphson `FindRoot`: 50 exact digits of the Dottie number (cos(x) = x)
     assert_eq!(
@@ -639,6 +642,169 @@ fn test_auto_plots_and_wolfram_analyze() {
     assert_valid_png(fn_card.image.as_deref().expect("analyze PNG"), 1080, 680);
 }
 
+// =========================================================================
+// 7. Fourier Series, Taylor Series, Laplace Transform, Symbolic Algebra,
+//    Linear Algebra, Special Functions, Waveforms, Stats & Optimization
+// =========================================================================
+
+#[test]
+fn test_fourier_taylor_and_laplace_transforms() {
+    // Exact Wolfram FourierTrigSeries on discontinuous square wave Sign[Sin[x]]
+    let ft = evaluate_rich("FourierTrigSeries[Sign[Sin[x]], x, 7]").expect("FourierTrigSeries");
+    assert_eq!(
+        ft.text,
+        "```\n(4 sin(x))/pi + (4 sin(3x))/(3pi) + (4 sin(5x))/(5pi) + (4 sin(7x))/(7pi)\n```"
+    );
+    assert_valid_png(ft.image.as_deref().expect("fourier PNG"), 1080, 680);
+
+    // FourierCosSeries & FourierSinSeries
+    assert_eq!(
+        raw("FourierCosSeries[x, x, 3]"),
+        "pi/2 - (4 cos(x))/pi - (4 cos(3x))/(9pi)"
+    );
+    assert_eq!(
+        raw("FourierSinSeries[1, x, 3]"),
+        "(4 sin(x))/pi + (4 sin(3x))/(3pi)"
+    );
+
+    // Taylor Series + Normal + comparison plot
+    let ts = evaluate_rich("Series[Sin[x], {x, 0, 7}]").expect("Series[Sin[x]]");
+    assert_eq!(
+        ts.text,
+        "```\nx - x^3/6 + x^5/120 - x^7/5040 + O(x^8)\n```"
+    );
+    assert_valid_png(ts.image.as_deref().expect("series PNG"), 1080, 680);
+    assert_eq!(
+        raw("Normal[Series[Exp[x], {x, 0, 4}]]"),
+        "1 + x + x^2/2 + x^3/6 + x^4/24"
+    );
+    assert_eq!(
+        raw("Series[Ln[1 + x], {x, 0, 4}]"),
+        "x - x^2/2 + x^3/3 - x^4/4 + O(x^5)"
+    );
+
+    // LaplaceTransform including fused shorthand `sinh7t` and space shorthand `sinh 7t`
+    let lt = evaluate_rich("LaplaceTransform[sinh7t, t, s]").expect("LaplaceTransform[sinh7t]");
+    assert_eq!(lt.text, "```\n7 / (s^2 - 49)\n```");
+    assert_valid_png(lt.image.as_deref().expect("laplace PNG"), 1080, 680);
+    assert_eq!(raw("LaplaceTransform[sinh 7t, t, s]"), "7 / (s^2 - 49)");
+    assert_eq!(raw("LaplaceTransform[Sinh[7t], t, s]"), "7 / (s^2 - 49)");
+    assert_eq!(raw("LaplaceTransform[t^3, t, s]"), "6 / s^4");
+    assert_eq!(raw("LaplaceTransform[Cos[3t], t, s]"), "s / (s^2 + 9)");
+    assert_eq!(
+        raw("LaplaceTransform[e^(2t) * Sin[3t], t, s]"),
+        "3 / ((s - 2)^2 + 9)"
+    );
+    assert_eq!(
+        raw("LaplaceTransform[DiracDelta[t - 3], t, s]"),
+        "e^(-3s)"
+    );
+
+    // InverseLaplaceTransform
+    let ilt = evaluate_rich("InverseLaplaceTransform[7 / (s^2 - 49), s, t]")
+        .expect("InverseLaplaceTransform");
+    assert_eq!(ilt.text, "```\nsinh(7t)\n```");
+    assert_valid_png(ilt.image.as_deref().expect("inv laplace PNG"), 1080, 680);
+    assert_eq!(
+        raw("InverseLaplaceTransform[3 / (s^2 + 9), s, t]"),
+        "sin(3t)"
+    );
+    assert_eq!(
+        raw("InverseLaplaceTransform[6 / s^4, s, t]"),
+        "t^3"
+    );
+    assert_eq!(
+        raw("InverseLaplaceTransform[1 / (s^2 + 2s + 5), s, t]"),
+        "e^(-t) * 1/2 * sin(2t)"
+    );
+}
+
+#[test]
+fn test_symbolic_algebra_indefinite_integrate_and_cubic_solve() {
+    assert_eq!(raw("Expand[(x + 2)^3 * (x - 1)]"), "x^4 + 5x^3 + 6x^2 - 4x - 8");
+    assert_eq!(raw("Expand[(a + b)^3]"), "3 * a * b^2 + 3 * a^2 * b + a^3 + b^3");
+    assert_eq!(raw("Factor[x^3 - 1]"), "(x - 1) * (x^2 + x + 1)");
+    assert_eq!(raw("Factor[2x^2 + 4x - 6]"), "2 * (x + 3) * (x - 1)");
+    assert_eq!(raw("Factor[x^4 - 16]"), "(x + 2) * (x - 2) * (x^2 + 4)");
+    assert_eq!(raw("Factor[360]"), "2^3 * 3^2 * 5");
+
+    assert_eq!(raw("Simplify[Cos[x]^2 + Sin[x]^2]"), "1");
+    assert_eq!(raw("Simplify[Cosh[x]^2 - Sinh[x]^2]"), "1");
+    assert_eq!(raw("Simplify[Ln[Exp[x]]]"), "x");
+    assert_eq!(raw("Simplify[(x^2 - 1) / (x - 1)]"), "x + 1");
+
+    // Indefinite symbolic integration
+    assert_eq!(raw("Integrate[3x^2 + 2x + 1, x]"), "x^3 + x^2 + x");
+    assert_eq!(raw("Integrate[Cos[2x], x]"), "sin(2x) / 2");
+    assert_eq!(raw("Integrate[1 / x, x]"), "ln(x)");
+
+    // Improper NIntegrate with Infinity: ∫_0^∞ e^(-x^2) dx = sqrt(pi)/2 ≈ 0.88622692545
+    let gauss = raw("NIntegrate[Exp[-x^2], {x, 0, Infinity}]");
+    assert!(gauss.starts_with("0.88622692"), "got {gauss}");
+
+    // Higher-degree exact rational-root Solve
+    assert_eq!(raw("Solve[x^3 - 6x^2 + 11x - 6 == 0, x]"), "x = 1, x = 2, x = 3");
+}
+
+#[test]
+fn test_linear_algebra_special_waveforms_stats_and_optimize() {
+    // Linear algebra
+    assert_eq!(
+        raw("LinearSolve[{{2, 1}, {1, 3}}, {5, 5}]"),
+        "{2, 1}"
+    );
+    assert_eq!(
+        raw("RowReduce[{{1, 2, 3}, {2, 4, 6}}]"),
+        "{{1, 2, 3}, {0, 0, 0}}"
+    );
+    assert_eq!(raw("MatrixRank[{{1, 2, 3}, {2, 4, 6}, {1, 0, 1}}]"), "2");
+    assert_eq!(raw("IdentityMatrix[2]"), "{{1, 0}, {0, 1}}");
+    assert_eq!(
+        raw("MatrixPower[{{1, 1}, {1, 0}}, 6]"),
+        "{{13, 8}, {8, 5}}"
+    );
+    assert_eq!(raw("Eigenvalues[{{2, 0}, {0, 5}}]"), "{5, 2}");
+    assert_eq!(raw("Eigenvalues[{{0, -1}, {1, 0}}]"), "{i, -i}");
+    assert_eq!(raw("Eigenvalues[{{3, 0, 0}, {0, 1, 0}, {0, 0, -2}}]"), "{3, 1, -2}");
+
+    // Special functions & number theory
+    assert!(raw("Erf[1]").starts_with("0.84270079"));
+    assert!(raw("Erfc[1]").starts_with("0.15729920"));
+    assert!(raw("Zeta[2]").starts_with("1.64493406"));
+    assert_eq!(raw("Zeta[-1]"), "-1/12\n≈ -0.0833333333333333");
+    assert_eq!(raw("Zeta[0]"), "-1/2\n= -0.5");
+    assert_eq!(raw("Sinc[0]"), "1");
+    assert_eq!(raw("HarmonicNumber[4]"), "25/12\n≈ 2.0833333333333333");
+    assert_eq!(raw("BernoulliB[6]"), "1/42\n≈ 0.0238095238095238");
+    assert_eq!(raw("DivisorSigma[1, 12]"), "28");
+    assert_eq!(raw("MoebiusMu[30]"), "-1");
+    assert_eq!(raw("MoebiusMu[12]"), "0");
+    assert_eq!(raw("ContinuedFraction[Pi, 5]"), "{3, 7, 15, 1, 292}");
+    assert_eq!(raw("FromContinuedFraction[{3, 7, 15, 1}]"), "355/113\n≈ 3.1415929203539823");
+
+    // Waveforms & stats
+    assert_eq!(raw("UnitStep[-1]"), "0");
+    assert_eq!(raw("UnitStep[0]"), "1");
+    assert_eq!(raw("SquareWave[0.25]"), "1");
+    assert_eq!(raw("SquareWave[0.75]"), "-1");
+    assert_eq!(raw("HarmonicMean[{2, 3, 6}]"), "3");
+    assert_eq!(raw("RootMeanSquare[{3, 4}]"), "3.535533905932738");
+    assert_eq!(raw("Correlation[{1, 2, 3}, {2, 4, 6}]"), "1");
+    assert_eq!(raw("Accumulate[{1, 2, 3, 4}]"), "{1, 3, 6, 10}");
+    assert_eq!(raw("Differences[{1, 4, 9, 16}]"), "{3, 5, 7}");
+    assert_eq!(raw("Flatten[{{1, {2}}, 3}]"), "{1, 2, 3}");
+
+    // Optimization with plot
+    let opt = evaluate_rich("NMaximize[-x^2 + 4x + 1, {x, -2, 6}]").expect("NMaximize");
+    assert_eq!(opt.text, "```\n{5, {x -> 2}}\n```");
+    assert_valid_png(opt.image.as_deref().expect("optimize PNG"), 1080, 680);
+
+    // Ensure fused shorthand doesn't break non-math rejection ("cost", "since", "sin city")
+    assert_eq!(evaluate("cost of coffee"), None);
+    assert_eq!(evaluate("since yesterday"), None);
+    assert_eq!(evaluate("sin city"), None);
+}
+
 #[test]
 #[ignore]
 fn generate_sample_plot_previews() {
@@ -653,6 +819,9 @@ fn generate_sample_plot_previews() {
         ("plot_parametric.png", "ParametricPlot[{16*Sin[t]^3, 13*Cos[t] - 5*Cos[2t] - 2*Cos[3t] - Cos[4t]}, {t, 0, 2Pi}]"),
         ("plot3d_ripple.png", "Plot3D[Sin[Sqrt[x^2 + y^2]] / (0.4 + 0.15*(x^2 + y^2)), {x, -6, 6}, {y, -6, 6}]"),
         ("plot3d_saddle.png", "Plot3D[Sin[x] * Cos[y], {x, -Pi, Pi}, {y, -Pi, Pi}]"),
+        ("plot_fourier.png", "FourierTrigSeries[Sign[Sin[x]], x, 7]"),
+        ("plot_series.png", "Series[Sin[x], {x, 0, 7}]"),
+        ("plot_laplace.png", "LaplaceTransform[sinh7t, t, s]"),
     ];
     for (filename, expr) in samples {
         let out = evaluate_rich(expr).unwrap_or_else(|| panic!("failed: {expr}"));
