@@ -10,7 +10,6 @@ pub use db::{
 pub use special::get_special_response;
 
 use chrono::{Local, Utc};
-use meval::eval_str;
 use rand::RngExt;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -113,9 +112,8 @@ pub async fn get_response(resp: &Arc<Mutex<Vec<Resp>>>, message: &str) -> Option
         }
     }
 
-    let evalmsg = message.replace(' ', "").to_lowercase();
-    if let Ok(result) = eval_str(&evalmsg) {
-        return Some(result.to_string());
+    if let Some(result) = crate::calc::evaluate(message) {
+        return Some(result);
     }
 
     None

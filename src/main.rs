@@ -1,3 +1,4 @@
+mod calc;
 mod commands;
 mod constants;
 mod db;

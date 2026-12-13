@@ -180,7 +180,7 @@ async fn test_get_response() {
     );
     assert_eq!(
         get_response(&store, "1 + 2 * 3").await,
-        Some("7".to_string())
+        Some("```\n7\n```".to_string())
     );
 
     let utc_res = get_response(&store, "UTC").await;
@@ -226,11 +226,19 @@ async fn test_get_response_math_eval_complex() {
 
     assert_eq!(
         get_response(&store, "10 * (2 + 3)").await,
-        Some("50".to_string())
+        Some("```\n50\n```".to_string())
     );
     assert_eq!(
         get_response(&store, "100 / 4").await,
-        Some("25".to_string())
+        Some("```\n25\n```".to_string())
+    );
+    assert_eq!(
+        get_response(&store, "1 / 3").await,
+        Some("```\n1/3\n≈ 0.3333333333333333\n```".to_string())
+    );
+    assert_eq!(
+        get_response(&store, "0.1 + 0.2").await,
+        Some("```\n3/10\n= 0.3\n```".to_string())
     );
     assert_eq!(get_response(&store, "10 +").await, None);
 }
@@ -342,6 +350,47 @@ fn test_fix_x_links_only_posts() {
 #[test]
 fn test_fix_x_links_suppressed() {
     assert_eq!(fix_x_links("<https://x.com/user/status/123>"), None);
+}
+
+#[tokio::test]
+async fn test_bot_call_pipeline_with_calc_and_non_math() {
+    let store = Arc::new(Mutex::new(vec![Resp {
+        values: vec!["안녕".to_string()],
+        probs: vec!["반가워".to_string()],
+    }]));
+
+    // Simulated Discord message -> extract_call_query (uppercased!) -> get_response
+    let q_frac = extract_call_query("러스토키 1 / 3").unwrap();
+    assert_eq!(
+        get_response(&store, &q_frac).await,
+        Some("```\n1/3\n≈ 0.3333333333333333\n```".to_string())
+    );
+
+    let q_512 = extract_call_query("<\" (1 << 512) - 1 == 2^512 - 1").unwrap();
+    assert_eq!(
+        get_response(&store, &q_512).await,
+        Some("```\nTrue\n```".to_string())
+    );
+
+    let q_wolfram = extract_call_query("러스토키 Sum[i^2, {i, 1, 100}]").unwrap();
+    assert_eq!(
+        get_response(&store, &q_wolfram).await,
+        Some("```\n338350\n```".to_string())
+    );
+
+    // Special-response keywords MUST NOT be swallowed by calc engine
+    for non_math in ["러스토키 서울 날씨", "러스토키 니얼굴", "러스토키 urface", "러스토키 blueprint"] {
+        let q = extract_call_query(non_math).unwrap();
+        assert_eq!(
+            get_response(&store, &q).await,
+            None,
+            "`{non_math}` must pass through to special response"
+        );
+    }
+
+    // DB response takes priority over calc
+    let q_db = extract_call_query("러스토키 안녕").unwrap();
+    assert_eq!(get_response(&store, &q_db).await, Some("반가워".to_string()));
 }
 
 #[test]
