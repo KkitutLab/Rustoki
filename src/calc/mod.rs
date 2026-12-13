@@ -40,7 +40,7 @@ pub fn evaluate(input: &str) -> Option<String> {
         Ok(Some(res)) => Some(format!("```\n{}\n```", res)),
         Ok(None) => None,
         Err(EvalError::NotCalculable) => None,
-        Err(EvalError::Runtime(msg)) => Some(format!("```\n{}\n```", msg)),
+        Err(EvalError::Runtime(msg)) => Some(msg),
     }
 }
 
@@ -56,7 +56,7 @@ pub fn evaluate_rich(input: &str) -> Option<CalcOutput> {
         Ok(None) => None,
         Err(EvalError::NotCalculable) => None,
         Err(EvalError::Runtime(msg)) => Some(CalcOutput {
-            text: format!("```\n{}\n```", msg),
+            text: msg,
             image: None,
             filename: "plot.png",
         }),

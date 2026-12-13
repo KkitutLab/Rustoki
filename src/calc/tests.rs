@@ -542,7 +542,12 @@ fn test_dos_and_error_guards() {
     // Step bomb in Sum hits step budget cleanly
     assert!(raw("Sum[i, {i, 1, 1000000}]").contains("한도"));
 
-    // Division by zero & domain errors
+    // Division by zero & domain errors (plain text, never wrapped in code blocks)
+    let div0 = evaluate("1 / 0").expect("div0 error");
+    assert!(div0.contains("0으로") && !div0.contains("```"));
+    let div0_rich = evaluate_rich("1 / 0").expect("div0 rich error");
+    assert!(div0_rich.text.contains("0으로") && !div0_rich.text.contains("```"));
+    assert!(div0_rich.image.is_none());
     assert!(raw("1 / 0").contains("0으로"));
     assert!(raw("Mod[5, 0]").contains("0으로"));
     assert!(raw("0^-1").contains("0으로"));
