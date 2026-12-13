@@ -20,11 +20,11 @@ pub enum MathError {
 impl MathError {
     pub fn message(self) -> &'static str {
         match self {
-            Self::DivByZero => "연산 오류: 0으로 나눌 수 없어",
-            Self::Overflow => "연산 오류: 결과 값이 허용 범위를 초과했어",
-            Self::Domain => "연산 오류: 정의역을 벗어난 입력이야",
-            Self::NotInteger => "연산 오류: 정수만 사용할 수 있는 연산이야",
-            Self::BitWidthOverflow => "연산 오류: 512비트 정수 범위를 초과했어",
+            Self::DivByZero => "0으로 나눌 수 없어",
+            Self::Overflow => "결과 값이 허용 범위를 초과했어",
+            Self::Domain => "정의역을 벗어난 입력이야",
+            Self::NotInteger => "정수만 사용할 수 있는 연산이야",
+            Self::BitWidthOverflow => "512비트 정수 범위를 초과했어",
         }
     }
 }

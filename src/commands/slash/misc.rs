@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serenity::all::{
-    CommandInteraction, CreateAllowedMentions, CreateEmbed, CreateEmbedFooter,
+    CommandInteraction, CreateAllowedMentions, CreateAttachment, CreateEmbed, CreateEmbedFooter,
     CreateInteractionResponse, CreateInteractionResponseMessage, Permissions,
 };
 use serenity::prelude::Context;
@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use super::respond_ephemeral_embed;
-use crate::response::{get_response, get_special_response, Resp};
+use crate::response::{get_response, get_response_rich, get_special_response, Resp};
 use crate::utils::{tr, Lang};
 
 pub async fn handle_ping(ctx: &Context, command: &CommandInteraction) {
@@ -115,6 +115,7 @@ pub async fn handle_call(
     lng: Lang,
 ) {
     let respstr;
+    let mut attachment: Option<(Vec<u8>, &'static str)> = None;
     if let Some(opt) = command.data.options.first() {
         if let Some(message) = opt.value.as_str() {
             if message == "나" || message == "ME" {
@@ -125,8 +126,9 @@ pub async fn handle_call(
                 } else {
                     respstr = format!("{}{}", command.user.name, "은/는 DB에 없어");
                 }
-            } else if let Some(rsp) = get_response(resp, message).await {
-                respstr = rsp;
+            } else if let Some(out) = get_response_rich(resp, message).await {
+                respstr = out.text;
+                attachment = out.image;
             } else if let Some(spmsg) = get_special_response(message, ctx).await {
                 if spmsg.extra_note.starts_with("*sticker") {
                     respstr = "(여기선 스티커를 보낼 수가 없어)".to_string();
@@ -152,19 +154,22 @@ pub async fn handle_call(
         respstr = tr(lng, "CALL_ANSWER_EMPTY").to_string();
     }
 
+    let mut embed = CreateEmbed::new()
+        .title(if respstr == "?" { "?" } else { "" })
+        .description(if respstr == "?" { "" } else { &respstr })
+        .color(0xFFAAAA);
+    let mut msg_builder = CreateInteractionResponseMessage::new()
+        .allowed_mentions(CreateAllowedMentions::new().empty_users());
+    if let Some((png, filename)) = attachment {
+        embed = embed.image(format!("attachment://{filename}"));
+        msg_builder = msg_builder.add_file(CreateAttachment::bytes(png, filename));
+    }
+    msg_builder = msg_builder.embed(embed);
+
     if let Err(e) = command
         .create_response(
             &ctx.http,
-            CreateInteractionResponse::Message(
-                CreateInteractionResponseMessage::new()
-                    .embed(
-                        CreateEmbed::new()
-                            .title(if respstr == "?" { "?" } else { "" })
-                            .description(if respstr == "?" { "" } else { &respstr })
-                            .color(0xFFAAAA),
-                    )
-                    .allowed_mentions(CreateAllowedMentions::new().empty_users()),
-            ),
+            CreateInteractionResponse::Message(msg_builder),
         )
         .await
     {

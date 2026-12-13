@@ -8,6 +8,10 @@ use super::float512::{F512, MAX_DISPLAY_DIGITS};
 use super::int512::{I512, U512};
 use super::num::{MathError, Num, DEFAULT_DEC_DIGITS};
 use super::parser::{BinOp, Expr, Stmt, UnaryOp};
+use super::plot::sample::{
+    build_analyze_func, build_deriv_plot, build_integral_plot, build_parametric_plot,
+    build_plot_2d, build_plot_3d, build_polar_plot, build_solve_plot,
+};
 use super::symbolic::{
     contains_var, diff_expr, extract_quadratic, format_expr, simplify_expr, subst_expr,
 };
@@ -38,7 +42,7 @@ impl Val {
             Self::Num(n) => Ok(**n),
             Self::Bool(b) => Ok(if *b { Num::ONE } else { Num::ZERO }),
             _ => Err(EvalError::Runtime(
-                "연산 오류: 숫자 값이 필요한 위치야".into(),
+                "숫자 값이 필요한 위치야".into(),
             )),
         }
     }
@@ -96,6 +100,12 @@ struct UserFun {
     body: Expr,
 }
 
+pub struct EvalOutput {
+    pub text: String,
+    pub image: Option<Vec<u8>>,
+    pub filename: &'static str,
+}
+
 /// Zero-overhead environment (uses small flat Vecs — zero HashMap allocation for pure math).
 struct Env {
     vars: Vec<(String, Val)>,
@@ -103,16 +113,20 @@ struct Env {
     steps: usize,
     call_depth: usize,
     list_budget: usize,
+    render_plots: bool,
+    image: Option<(Vec<u8>, &'static str)>,
 }
 
 impl Env {
-    fn new() -> Self {
+    fn new(render_plots: bool) -> Self {
         Self {
             vars: Vec::new(),
             funs: Vec::new(),
             steps: 0,
             call_depth: 0,
             list_budget: 0,
+            render_plots,
+            image: None,
         }
     }
 
@@ -121,7 +135,7 @@ impl Env {
         self.steps += 1;
         if self.steps > MAX_STEPS {
             return Err(EvalError::Runtime(
-                "연산 오류: 실행 단계 한도를 초과했어".into(),
+                "실행 단계 한도를 초과했어".into(),
             ));
         }
         Ok(())
@@ -131,7 +145,7 @@ impl Env {
         self.list_budget = self.list_budget.saturating_add(count);
         if self.list_budget > MAX_LIST_ELEMS {
             return Err(EvalError::Runtime(
-                "연산 오류: 리스트 크기 한도를 초과했어".into(),
+                "리스트 크기 한도를 초과했어".into(),
             ));
         }
         Ok(())
@@ -187,7 +201,15 @@ impl Env {
 }
 
 pub fn eval_program(stmts: &[Stmt]) -> Result<Option<String>, EvalError> {
-    let mut env = Env::new();
+    Ok(eval_program_inner(stmts, false)?.map(|o| o.text))
+}
+
+pub fn eval_program_rich(stmts: &[Stmt]) -> Result<Option<EvalOutput>, EvalError> {
+    eval_program_inner(stmts, true)
+}
+
+fn eval_program_inner(stmts: &[Stmt], render_plots: bool) -> Result<Option<EvalOutput>, EvalError> {
+    let mut env = Env::new(render_plots);
     let mut last = Val::Void;
     for stmt in stmts {
         env.tick()?;
@@ -218,10 +240,18 @@ pub fn eval_program(stmts: &[Stmt]) -> Result<Option<String>, EvalError> {
     };
     if formatted.len() > MAX_OUTPUT_LEN {
         return Err(EvalError::Runtime(
-            "연산 오류: 결과 길이가 출력 한도를 초과했어".into(),
+            "결과 길이가 출력 한도를 초과했어".into(),
         ));
     }
-    Ok(Some(formatted))
+    let (image, filename) = match env.image {
+        Some((bytes, name)) => (Some(bytes), name),
+        None => (None, "plot.png"),
+    };
+    Ok(Some(EvalOutput {
+        text: formatted,
+        image,
+        filename,
+    }))
 }
 
 fn eval_expr(expr: &Expr, env: &mut Env) -> Result<Val, EvalError> {
@@ -358,7 +388,7 @@ fn eval_replace_all(target: &Expr, rules_expr: &Expr, env: &mut Env) -> Result<V
 fn index_list(tv: Val, idx: i64, one_based: bool) -> Result<Val, EvalError> {
     let Val::List(arr) = tv else {
         return Err(EvalError::Runtime(
-            "연산 오류: 리스트가 아닌 값에 인덱싱할 수 없어".into(),
+            "리스트가 아닌 값에 인덱싱할 수 없어".into(),
         ));
     };
     let len = arr.len() as i64;
@@ -377,7 +407,7 @@ fn index_list(tv: Val, idx: i64, one_based: bool) -> Result<Val, EvalError> {
     };
     if resolved < 0 || resolved >= len {
         return Err(EvalError::Runtime(
-            "연산 오류: 리스트 인덱스가 범위를 벗어났어".into(),
+            "리스트 인덱스가 범위를 벗어났어".into(),
         ));
     }
     Ok(arr[resolved as usize].clone())
@@ -536,14 +566,14 @@ fn eval_call(name: &str, args: &[Expr], bracket: bool, env: &mut Env) -> Result<
     if let Some(fun) = env.get_fun(name) {
         if args.len() != fun.params.len() {
             return Err(EvalError::Runtime(
-                "연산 오류: 함수 인자 개수가 맞지 않아".into(),
+                "함수 인자 개수가 맞지 않아".into(),
             ));
         }
         env.call_depth += 1;
         if env.call_depth > MAX_CALL_DEPTH {
             env.call_depth -= 1;
             return Err(EvalError::Runtime(
-                "연산 오류: 재귀 호출 한도를 초과했어".into(),
+                "재귀 호출 한도를 초과했어".into(),
             ));
         }
         let mut evaluated_args = Vec::with_capacity(args.len());
@@ -560,7 +590,7 @@ fn eval_call(name: &str, args: &[Expr], bracket: bool, env: &mut Env) -> Result<
         return res;
     }
 
-    // 2. Special forms (lazy / symbolic / Wolfram Alpha constructs)
+    // 2. Special forms (lazy / symbolic / Wolfram Alpha constructs & plots)
     match name {
         "n" => return eval_n_precision(args, env),
         "if" => return eval_if_call(args, env),
@@ -569,6 +599,11 @@ fn eval_call(name: &str, args: &[Expr], bracket: bool, env: &mut Env) -> Result<
         "limit" => return eval_limit(args, env),
         "solve" => return eval_solve(args, env),
         "findroot" => return eval_find_root(args, env),
+        "plot" => return eval_plot_2d(args, env),
+        "plot3d" => return eval_plot_3d(args, env),
+        "polarplot" => return eval_polar_plot(args, env),
+        "parametricplot" => return eval_parametric_plot(args, env),
+        "analyze" | "properties" => return eval_analyze(args, env),
         "sum" if is_iterator_call(args) => return eval_iter_fold(args, env, true),
         "product" | "prod" if is_iterator_call(args) => return eval_iter_fold(args, env, false),
         "table" => return eval_table(args, env),
@@ -623,14 +658,14 @@ fn eval_var_call_fallback(
 fn eval_n_precision(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     if args.is_empty() || args.len() > 2 {
         return Err(EvalError::Runtime(
-            "연산 오류: N[식] 또는 N[식, 자릿수] 형식으로 입력해줘".into(),
+            "N[식] 또는 N[식, 자릿수] 형식으로 입력해줘".into(),
         ));
     }
     let digits = if args.len() == 2 {
         let d = eval_expr(&args[1], env)?.as_num()?.as_u32()? as usize;
         if d == 0 || d > MAX_DISPLAY_DIGITS {
             return Err(EvalError::Runtime(format!(
-                "연산 오류: 정밀도는 1~{MAX_DISPLAY_DIGITS}자리 사이여야 해"
+                "정밀도는 1~{MAX_DISPLAY_DIGITS}자리 사이여야 해"
             )));
         }
         d
@@ -656,7 +691,7 @@ fn eval_n_precision(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
 fn eval_if_call(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     if args.len() != 3 {
         return Err(EvalError::Runtime(
-            "연산 오류: If[조건, 참, 거짓] 형식으로 입력해줘".into(),
+            "If[조건, 참, 거짓] 형식으로 입력해줘".into(),
         ));
     }
     if eval_expr(&args[0], env)?.is_truthy() {
@@ -675,32 +710,37 @@ fn eval_d(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                 Expr::List(spec) if spec.len() == 2 => {
                     let Expr::Ident(v) = &spec[0] else {
                         return Err(EvalError::Runtime(
-                            "연산 오류: D[식, {변수, 차수}] 형식으로 입력해줘".into(),
+                            "D[식, {변수, 차수}] 형식으로 입력해줘".into(),
                         ));
                     };
                     let n = eval_expr(&spec[1], env)?.as_num()?.as_u32()?;
                     if n > 12 {
                         return Err(EvalError::Runtime(
-                            "연산 오류: 고계 미분은 12차까지 지원해".into(),
+                            "고계 미분은 12차까지 지원해".into(),
                         ));
                     }
                     (v.as_str(), n)
                 }
                 _ => {
                     return Err(EvalError::Runtime(
-                        "연산 오류: D[식, 변수] 형식으로 입력해줘".into(),
+                        "D[식, 변수] 형식으로 입력해줘".into(),
                     ))
                 }
             };
             let mut cur = args[0].clone();
             for _ in 0..order {
                 cur = diff_expr(&cur, var)
-                    .ok_or_else(|| EvalError::Runtime("연산 오류: 기호 미분할 수 없는 식이야".into()))?;
+                    .ok_or_else(|| EvalError::Runtime("기호 미분할 수 없는 식이야".into()))?;
                 cur = simplify_expr(cur);
             }
             if !contains_var(&cur, var) {
                 if let Ok(v) = eval_expr(&cur, env) {
                     return Ok(v);
+                }
+            }
+            if env.render_plots {
+                if let Some(png) = build_deriv_plot(&args[0], &cur, var) {
+                    env.image = Some((png, "derivative.png"));
                 }
             }
             Ok(Val::Sym(Box::new(cur)))
@@ -713,7 +753,7 @@ fn eval_d(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                 (&args[1], v.as_str())
             } else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: D[식, 변수, 점] 형식으로 입력해줘".into(),
+                    "D[식, 변수, 점] 형식으로 입력해줘".into(),
                 ));
             };
             let at = eval_expr(&args[2], env)?.as_num()?;
@@ -733,7 +773,7 @@ fn eval_d(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
             Ok(Val::num(Num::from_f512(d)))
         }
         _ => Err(EvalError::Runtime(
-            "연산 오류: D[식, 변수] 형식으로 입력해줘".into(),
+            "D[식, 변수] 형식으로 입력해줘".into(),
         )),
     }
 }
@@ -751,17 +791,17 @@ fn eval_integrate(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         2 => {
             let Expr::List(spec) = &args[1] else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
+                    "Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
                 ));
             };
             if spec.len() != 3 {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
+                    "Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
                 ));
             }
             let Expr::Ident(v) = &spec[0] else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: 적분 변수가 올바르지 않아".into(),
+                    "적분 변수가 올바르지 않아".into(),
                 ));
             };
             (&args[0], v.as_str(), &spec[1], &spec[2])
@@ -773,13 +813,13 @@ fn eval_integrate(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                 (&args[1], v.as_str(), &args[2], &args[3])
             } else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
+                    "Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
                 ));
             }
         }
         _ => {
             return Err(EvalError::Runtime(
-                "연산 오류: Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
+                "Integrate[식, {변수, 하한, 상한}] 형식으로 입력해줘".into(),
             ))
         }
     };
@@ -828,24 +868,30 @@ fn eval_integrate(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         std::mem::swap(&mut prev, &mut curr);
     }
 
-    Ok(Val::num(Num::from_f512(result)))
+    let num_res = Num::from_f512(result);
+    if env.render_plots {
+        if let Some(png) = build_integral_plot(body, var, a.to_f64(), b.to_f64()) {
+            env.image = Some((png, "integral.png"));
+        }
+    }
+    Ok(Val::num(num_res))
 }
 
 /// 512-bit numerical limit: `Limit[expr, x -> a]` (supports `Infinity`, `-Infinity`, finite `0/0`).
 fn eval_limit(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     if args.len() != 2 {
         return Err(EvalError::Runtime(
-            "연산 오류: Limit[식, 변수 -> 값] 형식으로 입력해줘".into(),
+            "Limit[식, 변수 -> 값] 형식으로 입력해줘".into(),
         ));
     }
     let Expr::Rule(lhs, rhs) = &args[1] else {
         return Err(EvalError::Runtime(
-            "연산 오류: Limit[식, 변수 -> 값] 형식으로 입력해줘".into(),
+            "Limit[식, 변수 -> 값] 형식으로 입력해줘".into(),
         ));
     };
     let Expr::Ident(var) = lhs.as_ref() else {
         return Err(EvalError::Runtime(
-            "연산 오류: 극한 변수가 올바르지 않아".into(),
+            "극한 변수가 올바르지 않아".into(),
         ));
     };
     let body = &args[0];
@@ -879,7 +925,7 @@ fn eval_limit(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         let scale = v2.exp.max(0);
         if !diff.zero && diff.exp > scale - 40 {
             return Err(EvalError::Runtime(
-                "연산 오류: 극한이 유한한 값으로 수렴하지 않아".into(),
+                "극한이 유한한 값으로 수렴하지 않아".into(),
             ));
         }
         return Ok(Val::num(Num::from_f512(v2)));
@@ -903,7 +949,7 @@ fn eval_limit(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     let scale = vr.exp.max(vl.exp).max(0);
     if !diff.zero && diff.exp > scale - 60 {
         return Err(EvalError::Runtime(
-            "연산 오류: 좌극한과 우극한이 일치하지 않아".into(),
+            "좌극한과 우극한이 일치하지 않아".into(),
         ));
     }
     let avg = vr.add(vl)?.mul_pow2(-1)?;
@@ -924,12 +970,12 @@ fn equation_to_zero_expr(eq: &Expr) -> Expr {
 fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     if args.len() != 2 {
         return Err(EvalError::Runtime(
-            "연산 오류: Solve[방정식, 변수] 형식으로 입력해줘".into(),
+            "Solve[방정식, 변수] 형식으로 입력해줘".into(),
         ));
     }
     let Expr::Ident(var) = &args[1] else {
         return Err(EvalError::Runtime(
-            "연산 오류: 풀 변수 이름이 올바르지 않아".into(),
+            "풀 변수 이름이 올바르지 않아".into(),
         ));
     };
     let f_expr = equation_to_zero_expr(&args[0]);
@@ -946,7 +992,15 @@ fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                 }));
             }
             let root = c0.neg().div(c1)?;
-            return Ok(Val::Str(format!("{} = {}", var, format_root_num(root))));
+            let out = format!("{} = {}", var, format_root_num(root));
+            if env.render_plots {
+                if let Ok(rf) = root.to_f512() {
+                    if let Some(png) = build_solve_plot(&f_expr, var, &[rf.to_f64()]) {
+                        env.image = Some((png, "solve.png"));
+                    }
+                }
+            }
+            return Ok(Val::Str(out));
         }
 
         // Quadratic: c2*x^2 + c1*x + c0 = 0
@@ -955,7 +1009,15 @@ fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         match disc.cmp_num(Num::ZERO) {
             Ordering::Equal => {
                 let r = c1.neg().div(two_a)?;
-                return Ok(Val::Str(format!("{} = {}", var, format_root_num(r))));
+                let out = format!("{} = {}", var, format_root_num(r));
+                if env.render_plots {
+                    if let Ok(rf) = r.to_f512() {
+                        if let Some(png) = build_solve_plot(&f_expr, var, &[rf.to_f64()]) {
+                            env.image = Some((png, "solve.png"));
+                        }
+                    }
+                }
+                return Ok(Val::Str(out));
             }
             Ordering::Greater => {
                 let sd = disc.sqrt()?;
@@ -966,13 +1028,23 @@ fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                 } else {
                     (r2, r1)
                 };
-                return Ok(Val::Str(format!(
+                let out = format!(
                     "{} = {}, {} = {}",
                     var,
                     format_root_num(lo),
                     var,
                     format_root_num(hi)
-                )));
+                );
+                if env.render_plots {
+                    if let (Ok(lf), Ok(hf)) = (lo.to_f512(), hi.to_f512()) {
+                        if let Some(png) =
+                            build_solve_plot(&f_expr, var, &[lf.to_f64(), hf.to_f64()])
+                        {
+                            env.image = Some((png, "solve.png"));
+                        }
+                    }
+                }
+                return Ok(Val::Str(out));
             }
             Ordering::Less => {
                 // Complex conjugate roots: re ± im*i
@@ -983,17 +1055,21 @@ fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
                 } else {
                     format!("{}i", format_root_num(im))
                 };
-                if re.is_zero() {
-                    return Ok(Val::Str(format!(
-                        "{} = -{}, {} = {}",
-                        var, im_s, var, im_s
-                    )));
+                let out = if re.is_zero() {
+                    format!("{} = -{}, {} = {}", var, im_s, var, im_s)
+                } else {
+                    let re_s = format_root_num(re);
+                    format!(
+                        "{} = {} - {}, {} = {} + {}",
+                        var, re_s, im_s, var, re_s, im_s
+                    )
+                };
+                if env.render_plots {
+                    if let Some(png) = build_solve_plot(&f_expr, var, &[]) {
+                        env.image = Some((png, "solve.png"));
+                    }
                 }
-                let re_s = format_root_num(re);
-                return Ok(Val::Str(format!(
-                    "{} = {} - {}, {} = {} + {}",
-                    var, re_s, im_s, var, re_s, im_s
-                )));
+                return Ok(Val::Str(out));
             }
         }
     }
@@ -1016,16 +1092,210 @@ fn eval_solve(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     }
     if roots.is_empty() {
         return Err(EvalError::Runtime(
-            "연산 오류: 실수 해를 찾지 못했어 (FindRoot로 초기값을 지정해봐)".into(),
+            "실수 해를 찾지 못했어 (FindRoot로 초기값을 지정해봐)".into(),
         ));
     }
     roots.sort_by(|a, b| a.cmp_val(*b));
+    let real_f64: Vec<f64> = roots.iter().map(|r| r.to_f64()).collect();
     let joined = roots
         .into_iter()
         .map(|r| format!("{} = {}", var, format_root_num(Num::from_f512(r))))
         .collect::<Vec<_>>()
         .join(", ");
+    if env.render_plots {
+        if let Some(png) = build_solve_plot(&f_expr, var, &real_f64) {
+            env.image = Some((png, "solve.png"));
+        }
+    }
     Ok(Val::Str(joined))
+}
+
+// --- Wolfram Alpha Plotting & Analysis Commands ---
+
+fn parse_plot_range(spec: &Expr, env: &mut Env) -> Result<(String, f64, f64), EvalError> {
+    let Expr::List(parts) = spec else {
+        return Err(EvalError::Runtime(
+            "범위는 {변수, 최소, 최대} 형식이어야 해".into(),
+        ));
+    };
+    if parts.len() != 3 {
+        return Err(EvalError::Runtime(
+            "범위는 {변수, 최소, 최대} 형식이어야 해".into(),
+        ));
+    }
+    let Expr::Ident(var) = &parts[0] else {
+        return Err(EvalError::Runtime(
+            "범위의 첫 항목은 변수 이름이어야 해".into(),
+        ));
+    };
+    let lo = eval_expr(&parts[1], env)?.as_num()?.to_f512()?.to_f64();
+    let hi = eval_expr(&parts[2], env)?.as_num()?.to_f512()?.to_f64();
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return Err(EvalError::Runtime(
+            "그래프 범위는 최소 < 최대인 유한한 값이어야 해".into(),
+        ));
+    }
+    Ok((var.clone(), lo, hi))
+}
+
+#[inline(never)]
+fn eval_plot_2d(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::Runtime(
+            "Plot[식, {x, 최소, 최대}] 형식으로 입력해줘".into(),
+        ));
+    }
+    let (var, x_min, x_max) = if args.len() == 2 {
+        parse_plot_range(&args[1], env)?
+    } else {
+        ("x".to_string(), -10.0, 10.0)
+    };
+    let exprs: Vec<Expr> = match &args[0] {
+        Expr::List(items) if !items.is_empty() && items.len() <= 5 => items.clone(),
+        other => vec![other.clone()],
+    };
+    let (summary, png) = build_plot_2d(&exprs, &var, x_min, x_max).ok_or_else(|| {
+        EvalError::Runtime("해당 범위에서 그래프를 그릴 유효한 값이 없어".into())
+    })?;
+    env.image = Some((png, "plot2d.png"));
+    Ok(Val::Str(summary))
+}
+
+#[inline(never)]
+fn eval_plot_3d(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
+    if args.is_empty() || args.len() > 3 {
+        return Err(EvalError::Runtime(
+            "Plot3D[식, {x, xmin, xmax}, {y, ymin, ymax}] 형식으로 입력해줘".into(),
+        ));
+    }
+    let (x_var, x_min, x_max) = if args.len() >= 2 {
+        parse_plot_range(&args[1], env)?
+    } else {
+        ("x".to_string(), -3.0, 3.0)
+    };
+    let (y_var, y_min, y_max) = if args.len() == 3 {
+        parse_plot_range(&args[2], env)?
+    } else {
+        ("y".to_string(), -3.0, 3.0)
+    };
+    let (summary, png) = build_plot_3d(&args[0], &x_var, x_min, x_max, &y_var, y_min, y_max)
+        .ok_or_else(|| {
+            EvalError::Runtime("해당 범위에서 3D 곡면을 그릴 유효한 값이 없어".into())
+        })?;
+    env.image = Some((png, "plot3d.png"));
+    Ok(Val::Str(summary))
+}
+
+#[inline(never)]
+fn eval_polar_plot(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvalError::Runtime(
+            "PolarPlot[r(t), {t, tmin, tmax}] 형식으로 입력해줘".into(),
+        ));
+    }
+    let (var, t_min, t_max) = if args.len() == 2 {
+        parse_plot_range(&args[1], env)?
+    } else {
+        ("t".to_string(), 0.0, std::f64::consts::TAU)
+    };
+    let (summary, png) = build_polar_plot(&args[0], &var, t_min, t_max).ok_or_else(|| {
+        EvalError::Runtime("극좌표 그래프를 그릴 유효한 값이 없어".into())
+    })?;
+    env.image = Some((png, "polar.png"));
+    Ok(Val::Str(summary))
+}
+
+#[inline(never)]
+fn eval_parametric_plot(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
+    if args.len() != 2 {
+        return Err(EvalError::Runtime(
+            "ParametricPlot[{x(t), y(t)}, {t, tmin, tmax}] 형식으로 입력해줘".into(),
+        ));
+    }
+    let Expr::List(pair) = &args[0] else {
+        return Err(EvalError::Runtime(
+            "첫 번째 인자는 {x(t), y(t)} 리스트여야 해".into(),
+        ));
+    };
+    if pair.len() != 2 {
+        return Err(EvalError::Runtime(
+            "첫 번째 인자는 {x(t), y(t)} 2개 식이어야 해".into(),
+        ));
+    }
+    let (var, t_min, t_max) = parse_plot_range(&args[1], env)?;
+    let (summary, png) =
+        build_parametric_plot(&pair[0], &pair[1], &var, t_min, t_max).ok_or_else(|| {
+            EvalError::Runtime("매개변수 그래프를 그릴 유효한 값이 없어".into())
+        })?;
+    env.image = Some((png, "parametric.png"));
+    Ok(Val::Str(summary))
+}
+
+#[inline(never)]
+fn eval_analyze(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
+    if args.len() != 1 && args.len() != 2 {
+        return Err(EvalError::Runtime(
+            "Analyze[식 또는 숫자] 형식으로 입력해줘".into(),
+        ));
+    }
+    // 1. If it evaluates to a constant number, return a rich Wolfram-style number card!
+    if args.len() == 1 {
+        if let Ok(Val::Num(n)) = eval_expr(&args[0], env) {
+            if let Ok(i) = n.as_i512() {
+                let mut lines = vec![format!("Decimal:   {i}")];
+                lines.push(format!(
+                    "Bits:      {} bit (popcount: {})",
+                    i.mag.bit_len(),
+                    i.mag.popcount()
+                ));
+                if let Some(hex_s) = i.mag.to_radix_string(16) {
+                    let sign = if i.is_neg() { "-" } else { "" };
+                    lines.push(format!("Hex:       {sign}0x{hex_s}"));
+                }
+                if !i.is_neg() && i.mag >= U512::TWO {
+                    let is_p = i.mag.is_prime();
+                    lines.push(format!("PrimeQ:    {}", if is_p { "True" } else { "False" }));
+                    if let Ok(factors) = factorize_u512(i.mag, env) {
+                        lines.push(format!("Factors:   {}", format_prime_factors(&factors)));
+                        let mut phi = i.mag;
+                        let mut prev = U512::ZERO;
+                        for &p in &factors {
+                            if p != prev {
+                                if let Some((q, _)) = phi.div_rem(p) {
+                                    if let Some(next) = q.checked_mul(p.checked_sub(U512::ONE).unwrap()) {
+                                        phi = next;
+                                    }
+                                }
+                                prev = p;
+                            }
+                        }
+                        lines.push(format!("EulerPhi:  {phi}"));
+                    }
+                }
+                return Ok(Val::Str(lines.join("\n")));
+            }
+            return Ok(Val::Str(n.format_wolfram()));
+        }
+    }
+
+    // 2. Otherwise analyze as a 1-variable mathematical function + annotated plot!
+    let var = if args.len() == 2 {
+        match &args[1] {
+            Expr::Ident(v) => v.as_str(),
+            _ => "x",
+        }
+    } else if contains_var(&args[0], "x") {
+        "x"
+    } else if contains_var(&args[0], "t") {
+        "t"
+    } else {
+        "x"
+    };
+    let (summary, png) = build_analyze_func(&args[0], var).ok_or_else(|| {
+        EvalError::Runtime("분석할 수 없는 식이야".into())
+    })?;
+    env.image = Some((png, "analyze.png"));
+    Ok(Val::Str(summary))
 }
 
 fn format_root_num(n: Num) -> String {
@@ -1042,17 +1312,17 @@ fn eval_find_root(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         2 => {
             let Expr::List(spec) = &args[1] else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
+                    "FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
                 ));
             };
             if spec.len() != 2 {
                 return Err(EvalError::Runtime(
-                    "연산 오류: FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
+                    "FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
                 ));
             }
             let Expr::Ident(v) = &spec[0] else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: 변수 이름이 올바르지 않아".into(),
+                    "변수 이름이 올바르지 않아".into(),
                 ));
             };
             (&args[0], v.as_str(), &spec[1])
@@ -1060,14 +1330,14 @@ fn eval_find_root(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
         3 => {
             let Expr::Ident(v) = &args[1] else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
+                    "FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
                 ));
             };
             (&args[0], v.as_str(), &args[2])
         }
         _ => {
             return Err(EvalError::Runtime(
-                "연산 오류: FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
+                "FindRoot[방정식, {변수, 초기값}] 형식으로 입력해줘".into(),
             ))
         }
     };
@@ -1114,7 +1384,7 @@ fn newton_f512(
     let final_err = eval_at_f512(var, f_expr, x, env)?;
     if !final_err.zero && final_err.exp > -100 {
         return Err(EvalError::Runtime(
-            "연산 오류: 방정식의 해를 수렴시키지 못했어".into(),
+            "방정식의 해를 수렴시키지 못했어".into(),
         ));
     }
     Ok(x)
@@ -1128,7 +1398,7 @@ fn is_iterator_call(args: &[Expr]) -> bool {
 fn parse_iterator_spec(spec: &Expr, env: &mut Env) -> Result<(String, i64, i64, i64), EvalError> {
     let Expr::List(parts) = spec else {
         return Err(EvalError::Runtime(
-            "연산 오류: 반복 범위는 {i, 시작, 끝} 형식이어야 해".into(),
+            "반복 범위는 {i, 시작, 끝} 형식이어야 해".into(),
         ));
     };
     match parts.as_slice() {
@@ -1151,7 +1421,7 @@ fn parse_iterator_spec(spec: &Expr, env: &mut Env) -> Result<(String, i64, i64, 
             Ok((v.clone(), start, end, step))
         }
         _ => Err(EvalError::Runtime(
-            "연산 오류: 반복 범위는 {i, 시작, 끝 [, 보폭]} 형식이어야 해".into(),
+            "반복 범위는 {i, 시작, 끝 [, 보폭]} 형식이어야 해".into(),
         )),
     }
 }
@@ -1191,7 +1461,7 @@ fn eval_iter_fold(args: &[Expr], env: &mut Env, is_sum: bool) -> Result<Val, Eva
 fn eval_table(args: &[Expr], env: &mut Env) -> Result<Val, EvalError> {
     if args.len() != 2 {
         return Err(EvalError::Runtime(
-            "연산 오류: Table[식, {i, 시작, 끝}] 형식으로 입력해줘".into(),
+            "Table[식, {i, 시작, 끝}] 형식으로 입력해줘".into(),
         ));
     }
     let (var, start, end, step) = parse_iterator_spec(&args[1], env)?;
@@ -1365,7 +1635,7 @@ fn is_builtin_fn(name: &str) -> bool {
 fn require_arity(args: &[Val], expected: usize) -> Result<(), EvalError> {
     if args.len() != expected {
         return Err(EvalError::Runtime(
-            "연산 오류: 함수 인자 개수가 맞지 않아".into(),
+            "함수 인자 개수가 맞지 않아".into(),
         ));
     }
     Ok(())
@@ -1429,7 +1699,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
         "min" => {
             let nums = collect_nums(args)?;
             if nums.is_empty() {
-                return Err(EvalError::Runtime("연산 오류: 인자가 비어있어".into()));
+                return Err(EvalError::Runtime("인자가 비어있어".into()));
             }
             let mut best = nums[0];
             for &n in &nums[1..] {
@@ -1442,7 +1712,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
         "max" => {
             let nums = collect_nums(args)?;
             if nums.is_empty() {
-                return Err(EvalError::Runtime("연산 오류: 인자가 비어있어".into()));
+                return Err(EvalError::Runtime("인자가 비어있어".into()));
             }
             let mut best = nums[0];
             for &n in &nums[1..] {
@@ -1556,7 +1826,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
                 Ok(Val::num(Num::from_f512(xf.ln()?.div(denom)?)))
             }
             _ => Err(EvalError::Runtime(
-                "연산 오류: Log는 인자 1개 또는 2개가 필요해".into(),
+                "Log는 인자 1개 또는 2개가 필요해".into(),
             )),
         },
         "log2" => {
@@ -1616,7 +1886,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
                 Ok(Val::num(Num::from_f512(F512::atan2(y, x)?)))
             }
             _ => Err(EvalError::Runtime(
-                "연산 오류: ArcTan은 인자 1개 또는 2개가 필요해".into(),
+                "ArcTan은 인자 1개 또는 2개가 필요해".into(),
             )),
         },
         "atan2" => {
@@ -1705,7 +1975,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
             let nums = collect_nums(args)?;
             if nums.len() < 2 {
                 return Err(EvalError::Runtime(
-                    "연산 오류: GCD는 최소 2개 인자가 필요해".into(),
+                    "GCD는 최소 2개 인자가 필요해".into(),
                 ));
             }
             let mut g = nums[0].as_i512()?.mag;
@@ -1718,7 +1988,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
             let nums = collect_nums(args)?;
             if nums.len() < 2 {
                 return Err(EvalError::Runtime(
-                    "연산 오류: LCM은 최소 2개 인자가 필요해".into(),
+                    "LCM은 최소 2개 인자가 필요해".into(),
                 ));
             }
             let mut l = nums[0].as_i512()?.mag;
@@ -1821,7 +2091,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
                 cur = cur.checked_add_u64(2).ok_or(MathError::BitWidthOverflow)?;
             }
             Err(EvalError::Runtime(
-                "연산 오류: 다음 소수 탐색 한도를 초과했어".into(),
+                "다음 소수 탐색 한도를 초과했어".into(),
             ))
         }
         "prime" => {
@@ -1956,7 +2226,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
         "rol" | "ror" => {
             if args.len() != 2 && args.len() != 3 {
                 return Err(EvalError::Runtime(
-                    "연산 오류: rol/ror(값, 시프트 [, 비트폭]) 형식으로 입력해줘".into(),
+                    "rol/ror(값, 시프트 [, 비트폭]) 형식으로 입력해줘".into(),
                 ));
             }
             let val = args[0].as_num()?.as_nonneg_u512()?;
@@ -2045,7 +2315,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
                 Val::List(a) => Ok(Val::num(Num::from_u64(a.len() as u64))),
                 Val::Str(s) => Ok(Val::num(Num::from_u64(s.len() as u64))),
                 _ => Err(EvalError::Runtime(
-                    "연산 오류: Length는 리스트에 사용할 수 있어".into(),
+                    "Length는 리스트에 사용할 수 있어".into(),
                 )),
             }
         }
@@ -2068,7 +2338,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
         "mean" | "avg" => {
             let nums = collect_nums(args)?;
             if nums.is_empty() {
-                return Err(EvalError::Runtime("연산 오류: 인자가 비어있어".into()));
+                return Err(EvalError::Runtime("인자가 비어있어".into()));
             }
             let mut acc = Num::ZERO;
             for &n in &nums {
@@ -2079,7 +2349,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
         "median" => {
             let mut nums = collect_nums(args)?;
             if nums.is_empty() {
-                return Err(EvalError::Runtime("연산 오류: 인자가 비어있어".into()));
+                return Err(EvalError::Runtime("인자가 비어있어".into()));
             }
             nums.sort_by(|a, b| a.cmp_num(*b));
             let mid = nums.len() / 2;
@@ -2094,7 +2364,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
         "variance" | "var" | "standarddeviation" | "std" => {
             let nums = collect_nums(args)?;
             if nums.is_empty() {
-                return Err(EvalError::Runtime("연산 오류: 인자가 비어있어".into()));
+                return Err(EvalError::Runtime("인자가 비어있어".into()));
             }
             let mut sum = Num::ZERO;
             for &n in &nums {
@@ -2124,7 +2394,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
             require_arity(args, 1)?;
             let Val::List(mut a) = args[0].clone() else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Reverse는 리스트에 사용할 수 있어".into(),
+                    "Reverse는 리스트에 사용할 수 있어".into(),
                 ));
             };
             env.alloc_list_elems(a.len())?;
@@ -2143,7 +2413,7 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
                 ),
                 _ => {
                     return Err(EvalError::Runtime(
-                        "연산 오류: Range[끝] 또는 Range[시작, 끝 [, 보폭]] 형식으로 입력해줘"
+                        "Range[끝] 또는 Range[시작, 끝 [, 보폭]] 형식으로 입력해줘"
                             .into(),
                     ))
                 }
@@ -2167,12 +2437,12 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
             require_arity(args, 2)?;
             let (Val::List(a), Val::List(b)) = (&args[0], &args[1]) else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Dot은 두 리스트가 필요해".into(),
+                    "Dot은 두 리스트가 필요해".into(),
                 ));
             };
             if a.len() != b.len() {
                 return Err(EvalError::Runtime(
-                    "연산 오류: 두 벡터의 길이가 같아야 해".into(),
+                    "두 벡터의 길이가 같아야 해".into(),
                 ));
             }
             let mut acc = Num::ZERO;
@@ -2185,12 +2455,12 @@ fn eval_builtin_values(name: &str, args: &[Val], env: &mut Env) -> Result<Val, E
             require_arity(args, 2)?;
             let (Val::List(a), Val::List(b)) = (&args[0], &args[1]) else {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Cross는 두 3차원 벡터가 필요해".into(),
+                    "Cross는 두 3차원 벡터가 필요해".into(),
                 ));
             };
             if a.len() != 3 || b.len() != 3 {
                 return Err(EvalError::Runtime(
-                    "연산 오류: Cross는 길이 3 벡터만 지원해".into(),
+                    "Cross는 길이 3 벡터만 지원해".into(),
                 ));
             }
             let (a0, a1, a2) = (a[0].as_num()?, a[1].as_num()?, a[2].as_num()?);
@@ -2521,20 +2791,20 @@ fn pollard_rho(n: U512, env: &mut Env) -> Result<U512, EvalError> {
         }
     }
     Err(EvalError::Runtime(
-        "연산 오류: 소인수분해 탐색 한도를 초과했어".into(),
+        "소인수분해 탐색 한도를 초과했어".into(),
     ))
 }
 
 fn parse_matrix(v: &Val, require_square: bool) -> Result<Vec<Vec<Num>>, EvalError> {
     let Val::List(rows) = v else {
         return Err(EvalError::Runtime(
-            "연산 오류: 2차원 행렬(리스트의 리스트)이 필요해".into(),
+            "2차원 행렬(리스트의 리스트)이 필요해".into(),
         ));
     };
     let r_len = rows.len();
     if r_len == 0 || r_len > 16 {
         return Err(EvalError::Runtime(
-            "연산 오류: 행렬 크기는 1~16 사이여야 해".into(),
+            "행렬 크기는 1~16 사이여야 해".into(),
         ));
     }
     let mut m = Vec::with_capacity(r_len);
@@ -2542,18 +2812,18 @@ fn parse_matrix(v: &Val, require_square: bool) -> Result<Vec<Vec<Num>>, EvalErro
     for row in rows {
         let Val::List(cols) = row else {
             return Err(EvalError::Runtime(
-                "연산 오류: 2차원 행렬(리스트의 리스트)이 필요해".into(),
+                "2차원 행렬(리스트의 리스트)이 필요해".into(),
             ));
         };
         if cols.is_empty() || cols.len() > 16 {
             return Err(EvalError::Runtime(
-                "연산 오류: 행렬 크기는 1~16 사이여야 해".into(),
+                "행렬 크기는 1~16 사이여야 해".into(),
             ));
         }
         if let Some(expected) = c_len {
             if cols.len() != expected {
                 return Err(EvalError::Runtime(
-                    "연산 오류: 모든 행의 열 개수가 같아야 해".into(),
+                    "모든 행의 열 개수가 같아야 해".into(),
                 ));
             }
         } else {
@@ -2567,7 +2837,7 @@ fn parse_matrix(v: &Val, require_square: bool) -> Result<Vec<Vec<Num>>, EvalErro
     }
     if require_square && c_len != Some(r_len) {
         return Err(EvalError::Runtime(
-            "연산 오류: 정사각 행렬이 필요해".into(),
+            "정사각 행렬이 필요해".into(),
         ));
     }
     Ok(m)
@@ -2632,7 +2902,7 @@ fn eval_matrix_inverse(v: &Val, env: &mut Env) -> Result<Val, EvalError> {
         }
         if pivot == n {
             return Err(EvalError::Runtime(
-                "연산 오류: 역행렬이 존재하지 않는 특이 행렬이야".into(),
+                "역행렬이 존재하지 않는 특이 행렬이야".into(),
             ));
         }
         if pivot != col {

@@ -1,7 +1,7 @@
 use chrono::Local;
 use serenity::all::{
-    ActivityData, ChannelId, ChannelType, CreateChannel, CreateEmbed, CreateEmbedFooter,
-    CreateMessage, Message, OnlineStatus,
+    ActivityData, ChannelId, ChannelType, CreateAttachment, CreateChannel, CreateEmbed,
+    CreateEmbedFooter, CreateMessage, Message, OnlineStatus,
 };
 use serenity::prelude::Context;
 use sqlx::{MySql, QueryBuilder};
@@ -17,7 +17,7 @@ use crate::constants::{BOT_USERID, CHANNELID_LOG_SECRET, GUILD_ID, KKITUT_USERID
 use crate::db::{get_pool, get_pool_tokidm};
 use crate::dm::{find_dm_either_channel, find_dm_user_channel, relay_dm_message};
 use crate::macros::er;
-use crate::response::{get_response, get_special_response, Resp, RespStore};
+use crate::response::{get_response, get_response_rich, get_special_response, Resp, RespStore};
 
 pub fn extract_call_query(content: &str) -> Option<String> {
     let upmsg = content.to_uppercase();
@@ -55,11 +55,18 @@ pub async fn execute_bot_call(
             }
             Some(formatted)
         }
-    } else if let Some(create_message) = get_response(resp, query).await {
-        if let Err(e) = msg.channel_id.say(&ctx.http, &create_message).await {
+    } else if let Some(out) = get_response_rich(resp, query).await {
+        if let Some((png, filename)) = out.image {
+            let builder = CreateMessage::new()
+                .content(&out.text)
+                .add_file(CreateAttachment::bytes(png, filename));
+            if let Err(e) = msg.channel_id.send_message(&ctx.http, builder).await {
+                eprintln!("[ERROR] send_message(plot): {:?}", e);
+            }
+        } else if let Err(e) = msg.channel_id.say(&ctx.http, &out.text).await {
             eprintln!("[ERROR] send_message(): {:?}", e);
         }
-        Some(create_message)
+        Some(out.text)
     } else if let Some(spmsg) = get_special_response(query, ctx).await {
         if spmsg.extra_note.starts_with("*sticker") && !is_my_server {
             let note = "(여기선 스티커를 보낼 수가 없어)";

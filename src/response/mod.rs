@@ -43,7 +43,19 @@ const UTC_KEYWORDS: &[&str] = &[
     "UNIVERSALTIMECOORDINATED",
 ];
 
+pub struct ResponseOutput {
+    pub text: String,
+    pub image: Option<(Vec<u8>, &'static str)>,
+}
+
 pub async fn get_response(resp: &Arc<Mutex<Vec<Resp>>>, message: &str) -> Option<String> {
+    get_response_rich(resp, message).await.map(|o| o.text)
+}
+
+pub async fn get_response_rich(
+    resp: &Arc<Mutex<Vec<Resp>>>,
+    message: &str,
+) -> Option<ResponseOutput> {
     /* ㅋ
     if message == "?" {
         if rand::rng().random_range(0..1000) == 1 {
@@ -60,7 +72,10 @@ pub async fn get_response(resp: &Arc<Mutex<Vec<Resp>>>, message: &str) -> Option
         let guard = resp.lock().await;
 
         if guard.is_empty() {
-            return Some("DB가 비어있는데, 지금은 쓸 수 없을 것 같아.".to_string());
+            return Some(ResponseOutput {
+                text: "DB가 비어있는데, 지금은 쓸 수 없을 것 같아.".to_string(),
+                image: None,
+            });
         }
 
         for r in guard.iter() {
@@ -73,7 +88,10 @@ pub async fn get_response(resp: &Arc<Mutex<Vec<Resp>>>, message: &str) -> Option
                 } else {
                     0
                 };
-                return Some(r.probs[idx].clone());
+                return Some(ResponseOutput {
+                    text: r.probs[idx].clone(),
+                    image: None,
+                });
             }
         }
     }
@@ -83,14 +101,20 @@ pub async fn get_response(resp: &Arc<Mutex<Vec<Resp>>>, message: &str) -> Option
     for &keyword in UTC_KEYWORDS {
         if normalized == keyword {
             let utc = Utc::now().format("%Y-%m-%d %H:%M:%S");
-            return Some(format!("UTC {}", utc));
+            return Some(ResponseOutput {
+                text: format!("UTC {}", utc),
+                image: None,
+            });
         }
     }
 
     for &keyword in TIME_KEYWORDS {
         if normalized == keyword {
             let kst = Local::now().format("%Y-%m-%d %H:%M:%S");
-            return Some(format!("KST {}", kst));
+            return Some(ResponseOutput {
+                text: format!("KST {}", kst),
+                image: None,
+            });
         }
     }
 
@@ -107,13 +131,19 @@ pub async fn get_response(resp: &Arc<Mutex<Vec<Resp>>>, message: &str) -> Option
                 } else {
                     0
                 };
-                return Some(r.probs[idx].clone());
+                return Some(ResponseOutput {
+                    text: r.probs[idx].clone(),
+                    image: None,
+                });
             }
         }
     }
 
-    if let Some(result) = crate::calc::evaluate(message) {
-        return Some(result);
+    if let Some(calc) = crate::calc::evaluate_rich(message) {
+        return Some(ResponseOutput {
+            text: calc.text,
+            image: calc.image.map(|bytes| (bytes, calc.filename)),
+        });
     }
 
     None

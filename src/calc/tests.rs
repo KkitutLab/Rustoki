@@ -3,7 +3,7 @@ use std::time::Instant;
 use super::float512::F512;
 use super::int512::{I512, U512};
 use super::parser::is_maybe_calculable;
-use super::{evaluate, evaluate_raw};
+use super::{evaluate, evaluate_raw, evaluate_rich};
 
 const U512_MAX_DEC: &str = "13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084095";
 const TWO_POW_512_DEC: &str = "13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084096";
@@ -553,4 +553,112 @@ fn test_dos_and_error_guards() {
     // Internal invariants
     assert_eq!(I512::from_parts(true, U512::ZERO), I512::ZERO);
     assert_eq!(U512::BIT512_MAX.to_string(), U512_MAX_DEC);
+}
+
+// =========================================================================
+// 6. 2D, 3D, Polar, Parametric, Auto-Plot & Wolfram Analyze Tests
+// =========================================================================
+
+fn assert_valid_png(bytes: &[u8], expected_w: u32, expected_h: u32) {
+    assert!(bytes.len() > 2048, "PNG too small: {} bytes", bytes.len());
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "missing PNG header");
+    let img = image::load_from_memory(bytes).expect("valid PNG decode").to_rgba8();
+    assert_eq!((img.width(), img.height()), (expected_w, expected_h));
+    // Rounded corners sit on a transparent background
+    for &(x, y) in &[
+        (0, 0),
+        (expected_w - 1, 0),
+        (0, expected_h - 1),
+        (expected_w - 1, expected_h - 1),
+    ] {
+        assert_eq!(img.get_pixel(x, y)[3], 0, "corner ({x},{y}) should be transparent");
+    }
+    assert_eq!(
+        img.get_pixel(expected_w / 2, expected_h / 2)[3],
+        255,
+        "center pixel should be opaque"
+    );
+}
+
+#[test]
+fn test_plot_2d_multi_curve_and_asymptotes() {
+    let single = evaluate_rich("Plot[Sin[x], {x, -2Pi, 2Pi}]").expect("Plot[Sin[x]]");
+    assert!(single.text.contains("Domain:"));
+    assert!(single.text.contains("Zeros:"));
+    assert_valid_png(single.image.as_deref().expect("PNG attached"), 1080, 680);
+
+    // Multi-curve with legend + uppercase compat
+    let multi = evaluate_rich("PLOT[{SIN[X], COS[X]}, {X, -2PI, 2PI}]").expect("multi plot");
+    assert_valid_png(multi.image.as_deref().expect("PNG attached"), 1080, 680);
+
+    // Asymptotes (tan(x), 1/x) must render cleanly without panicking
+    let asym = evaluate_rich("Plot[Tan[x], {x, -Pi, Pi}]").expect("Plot[Tan[x]]");
+    assert_valid_png(asym.image.as_deref().expect("PNG attached"), 1080, 680);
+}
+
+#[test]
+fn test_plot_3d_polar_and_parametric() {
+    let p3d = evaluate_rich("Plot3D[Sin[x^2 + y^2], {x, -3, 3}, {y, -3, 3}]").expect("Plot3D");
+    assert!(p3d.text.contains("Peak:"));
+    assert_valid_png(p3d.image.as_deref().expect("PNG attached"), 1100, 760);
+
+    let polar = evaluate_rich("PolarPlot[1 + Cos[3t], {t, 0, 2Pi}]").expect("PolarPlot");
+    assert_valid_png(polar.image.as_deref().expect("PNG attached"), 920, 760);
+
+    let param =
+        evaluate_rich("ParametricPlot[{Sin[3t], Sin[4t]}, {t, 0, 2Pi}]").expect("ParametricPlot");
+    assert_valid_png(param.image.as_deref().expect("PNG attached"), 960, 760);
+}
+
+#[test]
+fn test_auto_plots_and_wolfram_analyze() {
+    // Definite integral attaches shaded area PNG
+    let integ = evaluate_rich("Integrate[Sin[x], {x, 0, Pi}]").expect("Integrate");
+    assert_eq!(integ.text, "```\n2\n```");
+    assert_valid_png(integ.image.as_deref().expect("integral PNG"), 1080, 680);
+
+    // Solve attaches root-marked PNG
+    let solve = evaluate_rich("Solve[x^2 - 5x + 6 == 0, x]").expect("Solve");
+    assert_eq!(solve.text, "```\nx = 2, x = 3\n```");
+    assert_valid_png(solve.image.as_deref().expect("solve PNG"), 1080, 680);
+
+    // Symbolic D attaches f vs f' comparison PNG
+    let deriv = evaluate_rich("D[x^3 - 3x, x]").expect("D");
+    assert_eq!(deriv.text, "```\n3x^2 - 3\n```");
+    assert_valid_png(deriv.image.as_deref().expect("deriv PNG"), 1080, 680);
+
+    // Analyze on integer vs function
+    let num_card = evaluate_rich("Analyze[360]").expect("Analyze[360]");
+    assert!(num_card.text.contains("2^3 * 3^2 * 5"));
+    assert!(num_card.text.contains("EulerPhi:  96"));
+    assert!(num_card.image.is_none());
+
+    let fn_card = evaluate_rich("Analyze[x^3 - 3x]").expect("Analyze[x^3 - 3x]");
+    assert!(fn_card.text.contains("f'(x):"));
+    assert!(fn_card.text.contains("Roots:"));
+    assert_valid_png(fn_card.image.as_deref().expect("analyze PNG"), 1080, 680);
+}
+
+#[test]
+#[ignore]
+fn generate_sample_plot_previews() {
+    let dir = std::env::var("PLOT_PREVIEW_DIR").expect("set PLOT_PREVIEW_DIR");
+    std::fs::create_dir_all(&dir).unwrap();
+    let samples = [
+        ("plot2d_multi.png", "Plot[{Sin[x], Cos[x], Sin[x]*Cos[x]}, {x, -2Pi, 2Pi}]"),
+        ("plot_integral.png", "Integrate[Sin[x] + 0.4*Cos[2x], {x, 0, Pi}]"),
+        ("plot_solve.png", "Solve[x^2 - 5x + 6 == 0, x]"),
+        ("plot_analyze.png", "Analyze[x^3 - 3x]"),
+        ("plot_polar.png", "PolarPlot[1 + 0.6*Cos[5t], {t, 0, 2Pi}]"),
+        ("plot_parametric.png", "ParametricPlot[{16*Sin[t]^3, 13*Cos[t] - 5*Cos[2t] - 2*Cos[3t] - Cos[4t]}, {t, 0, 2Pi}]"),
+        ("plot3d_ripple.png", "Plot3D[Sin[Sqrt[x^2 + y^2]] / (0.4 + 0.15*(x^2 + y^2)), {x, -6, 6}, {y, -6, 6}]"),
+        ("plot3d_saddle.png", "Plot3D[Sin[x] * Cos[y], {x, -Pi, Pi}, {y, -Pi, Pi}]"),
+    ];
+    for (filename, expr) in samples {
+        let out = evaluate_rich(expr).unwrap_or_else(|| panic!("failed: {expr}"));
+        let bytes = out.image.unwrap_or_else(|| panic!("no image: {expr}"));
+        let path = format!("{dir}/{filename}");
+        std::fs::write(&path, &bytes).unwrap();
+        println!("Wrote {path} ({} KB) -> {}", bytes.len() / 1024, out.text.replace('\n', " | "));
+    }
 }
